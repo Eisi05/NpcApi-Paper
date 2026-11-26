@@ -241,7 +241,7 @@ public class NPC extends NpcHolder
      *
      * @return a new unique UUID.
      */
-    private static @NonNull UUID generateUUID()
+    private static @NotNull UUID generateUUID()
     {
         UUID current = UUID.randomUUID();
         while(Files.exists(NpcApi.plugin.getDataFolder().toPath().resolve("NPC").resolve(current + ".npc.json"))
