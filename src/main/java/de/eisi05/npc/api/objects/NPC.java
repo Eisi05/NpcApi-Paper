@@ -112,7 +112,7 @@ public class NPC extends NpcHolder
      */
     public NPC(@NotNull Location location)
     {
-        this(location, UUID.randomUUID());
+        this(location, generateUUID());
     }
 
     /**
@@ -123,7 +123,7 @@ public class NPC extends NpcHolder
      */
     public NPC(@NotNull Location location, @NotNull NpcName name)
     {
-        this(location, UUID.randomUUID(), name);
+        this(location, generateUUID(), name);
     }
 
     /**
@@ -211,7 +211,7 @@ public class NPC extends NpcHolder
     private NPC(@NotNull Location location, @NotNull NpcName name, @NotNull Map<UUID, Map<NpcOption<?, ?>, Object>> options,
                 @Nullable NpcClickAction clickEvent)
     {
-        this(location, UUID.randomUUID(), name);
+        this(location, generateUUID(), name);
         this.options.putAll(options);
         this.clickEvent = clickEvent;
     }
@@ -234,6 +234,20 @@ public class NPC extends NpcHolder
         });
 
         return new NPC(newLocation, name.copy(), newOptions, clickEvent == null ? null : clickEvent.copy());
+    }
+
+    /**
+     * Generates a new unique UUID for the NPC.
+     *
+     * @return a new unique UUID.
+     */
+    private static @NonNull UUID generateUUID()
+    {
+        UUID current = UUID.randomUUID();
+        while(Files.exists(NpcApi.plugin.getDataFolder().toPath().resolve("NPC").resolve(current + ".npc.json"))
+                || Files.exists(NpcApi.plugin.getDataFolder().toPath().resolve("NPC").resolve(current + ".json")))
+            current = UUID.randomUUID();
+        return current;
     }
 
     /**
@@ -1816,9 +1830,10 @@ public class NPC extends NpcHolder
             if(newOptions != null)
                 newOptions.forEach((s, stringSerializableHashMap) ->
                         stringSerializableHashMap.forEach((s1, serializable) ->
-                        NpcOption.getOption(s1)
-                                .ifPresent(npcOption -> npc.setOption((NpcOption<T, S>) npcOption, (T) npcOption.deserialize(Var.unsafeCast(serializable)),
-                                        UUID.fromString(s)))));
+                                NpcOption.getOption(s1)
+                                        .ifPresent(
+                                                npcOption -> npc.setOption((NpcOption<T, S>) npcOption, (T) npcOption.deserialize(Var.unsafeCast(serializable)),
+                                                        UUID.fromString(s)))));
 
             npc.createdAt = createdAt == null ? Instant.now() : createdAt;
             return Either.left(npc);
