@@ -23,6 +23,7 @@ import org.jetbrains.annotations.NotNull;
 public final class NavSpace
 {
     private static final double E = 1.0E-3;
+    private static final double FALL_WALK_SPEED = 0.25;
     private static final int[] SIDE_X = {1, -1, 0, 0};
     private static final int[] SIDE_Z = {0, 0, 1, -1};
 
@@ -282,8 +283,6 @@ public final class NavSpace
             }
         }
 
-
-        double speed = options.getWalkSpeed();
         double s = leave;
         boolean landed = false;
         for(int k = 1; k <= JumpArc.MAX_TICKS * 2 && !landed; k++)
@@ -297,7 +296,7 @@ public final class NavSpace
                 landed = true;
             }
 
-            s = Math.min(len, leave + speed * k / 2.0);
+            s = Math.min(len, leave + FALL_WALK_SPEED * k / 2.0);
             if(!fits(fx + ux * s, y, fz + uz * s, 0, halfWidth))
                 return false;
         }

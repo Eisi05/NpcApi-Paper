@@ -1086,10 +1086,7 @@ public class PathTask
         for(int i = index; i < pathPointVectors.size(); i++)
         {
             if(i < pathMoveTypes.size() && isSpecialMove(pathMoveTypes.get(i)))
-            {
-                remainingDist = 0;
                 break;
-            }
 
             Vector wp = pathPointVectors.get(i);
             double toWpX = wp.getX() - tracePosX;
@@ -1104,7 +1101,6 @@ public class PathTask
                     tracePosX += toWpX * ratio;
                     tracePosZ += toWpZ * ratio;
                 }
-                remainingDist = 0;
                 break;
             }
 

@@ -159,6 +159,7 @@ public class PathfindingUtils
         if(world != null)
             pathfinder.useBlockView(ChunkSnapshotView.create(world, waypoints));
 
+        int completedIterations = 0;
         for(int i = 0; i < totalSegments; i++)
         {
             if(cancelled != null && cancelled.getAsBoolean())
@@ -168,12 +169,13 @@ public class PathfindingUtils
             Location end = waypoints.get(i + 1);
 
             final int currentSegmentIndex = i;
+            final int iterationsBefore = completedIterations;
             PathResult segment = pathfinder.getPathResult(start, end, (segmentProgress, iterations) ->
             {
                 if(progressListener != null)
                 {
                     double overallProgress = (currentSegmentIndex + segmentProgress) / totalSegments;
-                    progressListener.accept(overallProgress, iterations);
+                    progressListener.accept(overallProgress, iterationsBefore + iterations);
                 }
             });
 
@@ -208,8 +210,9 @@ public class PathfindingUtils
                 fullPathPoints.add(location.clone());
             fullMoves.addAll(segmentMoves);
 
+            completedIterations += pathfinder.getLastIterations();
             if(progressListener != null)
-                progressListener.accept((currentSegmentIndex + 1.0) / totalSegments, 0);
+                progressListener.accept((currentSegmentIndex + 1.0) / totalSegments, completedIterations);
         }
 
         if(!fullPathPoints.isEmpty() && !waypoints.isEmpty())

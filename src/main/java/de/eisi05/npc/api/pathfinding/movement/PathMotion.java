@@ -65,6 +65,7 @@ public final class PathMotion
     private double landX;
     private double landY;
     private double landZ;
+    private double arcStep;
 
     /**
      * Result of a special movement tick.
@@ -190,7 +191,7 @@ public final class PathMotion
         if(arcActive)
         {
             if(arcIndex == i)
-                return advanceArc(x, y, z, speed);
+                return advanceArc(x, y, z);
             reset();
         }
 
@@ -199,7 +200,7 @@ public final class PathMotion
         Vector target = points.get(i);
 
         if(type == MoveType.GAP_JUMP && i > 0 && capabilities.canGapJump() && startArc(i, points, x, y, z))
-            return advanceArc(x, y, z, speed);
+            return advanceArc(x, y, z);
 
         if(type == MoveType.FLY && capabilities.canFly())
             return flyStep(target, x, y, z, speed);
@@ -315,9 +316,8 @@ public final class PathMotion
         Vector landing = points.get(index);
 
         double fromTakeoff = Math.hypot(x - takeoff.getX(), z - takeoff.getZ());
-        double toLanding = Math.hypot(landing.getX() - x, landing.getZ() - z);
         int ticks = arc.ticksTo(landing.getY() - y);
-        if(fromTakeoff > 0.6 || toLanding > 8.0 || ticks < 2)
+        if(fromTakeoff > 0.6 || ticks < 2)
             return false;
 
         arcActive = true;
@@ -330,31 +330,42 @@ public final class PathMotion
         landX = landing.getX();
         landY = landing.getY();
         landZ = landing.getZ();
+        arcStep = Math.hypot(landX - x, landZ - z) / ticks;
         return true;
     }
 
-    private @NotNull Step advanceArc(double x, double y, double z, double speed)
+    private @NotNull Step advanceArc(double x, double y, double z)
     {
+        arcTick++;
         double totalDist = Math.hypot(landX - startX, landZ - startZ);
         double f;
         boolean landed;
 
         if(totalDist < 1.0E-6)
         {
-            arcTick++;
-            landed = arcTick >= arcTicks;
             f = Math.min(1.0, (double) arcTick / arcTicks);
+            landed = arcTick >= arcTicks;
         }
         else
         {
             double currentDist = Math.hypot(x - startX, z - startZ);
-            double nextDist = Math.min(totalDist, currentDist + (speed * 1.2));
+            double nextDist = Math.min(totalDist, currentDist + arcStep);
             f = nextDist / totalDist;
-            landed = f >= 1.0 - 1.0E-6;
+            landed = f >= 1.0 - 1.0E-6 || arcTick >= arcTicks;
         }
 
-        double nx = startX + (landX - startX) * f;
-        double nz = startZ + (landZ - startZ) * f;
+        double nx;
+        double nz;
+        if(landed)
+        {
+            nx = landX;
+            nz = landZ;
+        }
+        else
+        {
+            nx = startX + (landX - startX) * f;
+            nz = startZ + (landZ - startZ) * f;
+        }
 
         int mappedTick = (int) Math.round(f * arcTicks);
         double ny = landed ? landY : startY + arc.heightOf(mappedTick);

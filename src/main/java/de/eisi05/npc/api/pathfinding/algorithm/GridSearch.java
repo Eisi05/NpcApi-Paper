@@ -556,11 +556,7 @@ public final class GridSearch
                     continue;
 
                 double dist = Math.hypot(landingX - tx, landingZ - tz);
-                double maxAllowedDist = Math.max(options.getMaxGapJumpDistance(), ticks * options.getGapJumpSpeed());
-                if(dist > maxAllowedDist)
-                    continue;
-
-                if(dist / ticks > options.getGapJumpSpeed())
+                if(dist > options.getMaxGapJumpDistance())
                     continue;
 
                 if(!space.arcClear(arc, tx, cur.y, tz, lx, ly, lz, ticks))
