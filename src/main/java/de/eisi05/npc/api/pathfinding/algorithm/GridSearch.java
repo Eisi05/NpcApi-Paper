@@ -170,7 +170,7 @@ public final class GridSearch
         originZ = exactGrid ? start.getZ() : Math.floor(start.getZ()) + 0.5;
 
         double startY = space.supportTop(originX, originZ, space.getSupportRadius(), start.getY() - options.getMaxFallDistance() - 0.5,
-                start.getY() + options.getMaxJumpHeight(), false, 0);
+                start.getY() + Math.max(options.getStepHeight(), options.getMaxJumpHeight()), false, 0);
         if(Double.isNaN(startY))
             startY = start.getY();
 
@@ -340,8 +340,8 @@ public final class GridSearch
         double nx = originX + nix * step;
         double nz = originZ + niz * step;
 
-        double top = cur.y + (crouched ? options.getStepHeight() : options.getMaxJumpHeight());
-        double low = cur.y - (crouched ? options.getStepHeight() : options.getMaxFallDistance());
+        double top = cur.y + (crouched ? options.getStepHeight() : Math.max(options.getStepHeight(), options.getMaxJumpHeight()));
+        double low = cur.y - (crouched ? options.getStepHeight() : Math.max(options.getStepHeight(), options.getMaxFallDistance()));
 
         for(int attempt = 0; attempt < 3; attempt++)
         {

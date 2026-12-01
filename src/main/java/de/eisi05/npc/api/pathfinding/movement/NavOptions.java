@@ -12,7 +12,12 @@ import org.jetbrains.annotations.NotNull;
  */
 public final class NavOptions
 {
-    double stepHeight = 0.55;
+    /**
+     * Default height of a ledge the NPC walks up without jumping, in blocks.
+     */
+    public static final double DEFAULT_STEP_HEIGHT = 0.55;
+
+    double stepHeight = DEFAULT_STEP_HEIGHT;
     double maxJumpHeight = 1.25;
     boolean jumpHeightExplicit = false;
     double arcHeight = 1.25;
@@ -116,11 +121,16 @@ public final class NavOptions
     }
 
     /**
-     * @param stepHeight highest ledge the NPC walks up without jumping (default 0.55, matches {@code PathTask})
+     * The calculated path retains this value so walking and live path validation use the same step height.
+     *
+     * @param stepHeight highest ledge the NPC walks up without jumping (default 0.55); negative values are clamped to zero
      * @return this
+     * @throws IllegalArgumentException if the value is not finite
      */
     public @NotNull NavOptions stepHeight(double stepHeight)
     {
+        if(!Double.isFinite(stepHeight))
+            throw new IllegalArgumentException("stepHeight must be finite");
         this.stepHeight = Math.max(0.0, stepHeight);
         return this;
     }

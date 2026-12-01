@@ -46,7 +46,6 @@ public final class PathMotion
     public static final double SWIM_VERTICAL_SPEED = 0.12;
 
     private static final double WADE_FACTOR = 0.75;
-    private static final double STEP_UP = 0.55;
 
     private static final int SWIM_GRACE_TICKS = 6;
 
@@ -158,6 +157,26 @@ public final class PathMotion
     public @Nullable Step tick(@NotNull World world, double x, double y, double z, int index, @NotNull List<MoveType> moves, @NotNull List<Vector> points,
                                double speed)
     {
+        return tick(world, x, y, z, index, moves, points, speed, NavOptions.DEFAULT_STEP_HEIGHT);
+    }
+
+    /**
+     * Computes special movement with the supplied step height when leaving climbable terrain.
+     *
+     * @param world      the world
+     * @param x          current X
+     * @param y          current feet Y
+     * @param z          current Z
+     * @param index      index of the waypoint the NPC is heading to
+     * @param moves      the path's move types
+     * @param points     the path's points
+     * @param speed      walking speed in blocks per tick
+     * @param stepHeight highest ledge walked up without jumping, in blocks
+     * @return the step to apply, or null if normal walking physics should run
+     */
+    public @Nullable Step tick(@NotNull World world, double x, double y, double z, int index, @NotNull List<MoveType> moves, @NotNull List<Vector> points,
+                               double speed, double stepHeight)
+    {
         climbingNow = false;
 
         if(points.isEmpty() || moves.size() != points.size())
@@ -197,7 +216,7 @@ public final class PathMotion
         if(climbing && isClimbCell(world, bx, by, bz))
         {
             climbingNow = true;
-            return climbStep(type, target, x, y, z, speed);
+            return climbStep(type, target, x, y, z, speed, stepHeight);
         }
 
         int waterY = capabilities.movement() == MovementMode.AQUATIC ? (int) Math.floor(y + entityHeight * 0.5) : by;
@@ -346,7 +365,7 @@ public final class PathMotion
         return new Step(nx - x, ny - y, nz - z, landed);
     }
 
-    private @NotNull Step climbStep(@NotNull MoveType type, @NotNull Vector target, double x, double y, double z, double speed)
+    private @NotNull Step climbStep(@NotNull MoveType type, @NotNull Vector target, double x, double y, double z, double speed, double stepHeight)
     {
         double dx = target.getX() - x;
         double dy = target.getY() - y;
@@ -369,7 +388,7 @@ public final class PathMotion
             double hs;
             if(verticalMove)
                 hs = Math.min(horizontal, 0.08 * scale);
-            else if(dy <= STEP_UP)
+            else if(dy <= stepHeight)
                 hs = Math.min(horizontal, speed * 0.8);
             else
                 hs = 0;
