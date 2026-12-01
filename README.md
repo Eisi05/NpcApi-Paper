@@ -226,6 +226,25 @@ PathfindingUtils.findPathAsync(waypoints, 50_000, true, (progress) -> {
 });
 ```
 
+#### Step Height
+
+Set the highest ledge an NPC can walk up without jumping through `NavOptions.stepHeight(...)`. The default is `0.55` blocks.
+The calculated `Path` carries this value into `npc.walkTo(...)` and live path validation, including after reversing or saving the path.
+
+```java
+import de.eisi05.npc.api.pathfinding.algorithm.AbstractPathfinder.PathfinderFactory;
+import de.eisi05.npc.api.pathfinding.movement.NavOptions;
+
+NavOptions options = NavOptions.natural().stepHeight(1.0);
+Path path = npc.findPath(PathfindingUtils.builder(waypoints)
+    .factory(PathfinderFactory.boundingBox(0.25, options)));
+npc.walkTo(path, 0.25, true, result -> { });
+```
+
+For manually constructed paths, pass the step height to `new Path(nodes, waypoints, moves, stepHeight)`
+(use `null` for unknown move types). `path.getStepHeight()` returns the value. Existing constructors and older saved paths use `0.55`.
+Values must be finite; negative values are clamped to zero.
+
 #### Navigation Capabilities
 
 ```java

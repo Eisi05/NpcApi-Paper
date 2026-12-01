@@ -12,7 +12,12 @@ import org.jetbrains.annotations.NotNull;
  */
 public final class NavOptions
 {
-    double stepHeight = 0.55;
+    /**
+     * Default height of a ledge the NPC walks up without jumping, in blocks.
+     */
+    public static final double DEFAULT_STEP_HEIGHT = 0.55;
+
+    double stepHeight = DEFAULT_STEP_HEIGHT;
     double maxJumpHeight = 1.25;
     boolean jumpHeightExplicit = false;
     double arcHeight = 1.25;
@@ -41,9 +46,7 @@ public final class NavOptions
     double climbCost = 1.8;
     double swimCost = 1.6;
     double gapJumpCost = 2.0;
-    double maxGapJumpDistance = 4.0;
-    double gapJumpSpeed = 0.27;
-    double walkSpeed = 0.25;
+    double maxGapJumpDistance = 4.225;
 
     boolean smooth = false;
     double sampleStep = 0.25;
@@ -107,8 +110,6 @@ public final class NavOptions
         copy.swimCost = swimCost;
         copy.gapJumpCost = gapJumpCost;
         copy.maxGapJumpDistance = maxGapJumpDistance;
-        copy.gapJumpSpeed = gapJumpSpeed;
-        copy.walkSpeed = walkSpeed;
         copy.smooth = smooth;
         copy.sampleStep = sampleStep;
         copy.smoothLookahead = smoothLookahead;
@@ -116,11 +117,16 @@ public final class NavOptions
     }
 
     /**
-     * @param stepHeight highest ledge the NPC walks up without jumping (default 0.55, matches {@code PathTask})
+     * The calculated path retains this value so walking and live path validation use the same step height.
+     *
+     * @param stepHeight highest ledge the NPC walks up without jumping (default 0.55); negative values are clamped to zero
      * @return this
+     * @throws IllegalArgumentException if the value is not finite
      */
     public @NotNull NavOptions stepHeight(double stepHeight)
     {
+        if(!Double.isFinite(stepHeight))
+            throw new IllegalArgumentException("stepHeight must be finite");
         this.stepHeight = Math.max(0.0, stepHeight);
         return this;
     }
@@ -402,38 +408,12 @@ public final class NavOptions
     }
 
     /**
-     * @param maxGapJumpDistance maximum horizontal take-off to landing distance of a gap jump (default 4.0, still limited by {@link #gapJumpSpeed(double)})
+     * @param maxGapJumpDistance maximum horizontal take-off to landing distance of a gap jump (default 4.5)
      * @return this
      */
     public @NotNull NavOptions maxGapJumpDistance(double maxGapJumpDistance)
     {
         this.maxGapJumpDistance = Math.max(0.0, maxGapJumpDistance);
-        return this;
-    }
-
-    /**
-     * The fastest horizontal speed (blocks per tick) a gap jump may assume. A flat jump lasts 12 ticks, so the default of 0.27 allows gaps of two blocks;
-     * about 0.36 (sprint jump) allows three.
-     *
-     * @param gapJumpSpeed the maximum horizontal jump speed
-     * @return this
-     */
-    public @NotNull NavOptions gapJumpSpeed(double gapJumpSpeed)
-    {
-        this.gapJumpSpeed = Math.max(0.05, gapJumpSpeed);
-        return this;
-    }
-
-    /**
-     * Horizontal walking speed (blocks per tick) the NPC has while it walks off a ledge. The planner uses it to simulate the fall: a slow NPC drops almost
-     * straight down, a fast one carries more horizontal momentum. Set it to the speed of the {@code PathTask} (default 0.25).
-     *
-     * @param walkSpeed blocks per tick
-     * @return this
-     */
-    public @NotNull NavOptions walkSpeed(double walkSpeed)
-    {
-        this.walkSpeed = Math.max(0.02, walkSpeed);
         return this;
     }
 
@@ -711,26 +691,6 @@ public final class NavOptions
     public double getMaxGapJumpDistance()
     {
         return maxGapJumpDistance;
-    }
-
-    /**
-     * Returns the speed of gap jumping.
-     *
-     * @return the gap jump speed
-     */
-    public double getGapJumpSpeed()
-    {
-        return gapJumpSpeed;
-    }
-
-    /**
-     * Returns the speed of walking.
-     *
-     * @return the walk speed
-     */
-    public double getWalkSpeed()
-    {
-        return walkSpeed;
     }
 
     /**

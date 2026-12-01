@@ -35,6 +35,7 @@ public abstract class AbstractPathfinder
     protected final boolean allowDiagonal;
     protected final double entityHeight;
     protected final double entityWidth;
+    protected final NavOptions options;
 
     private @Nullable BlockView blockView;
     private @Nullable NavCapabilities capabilities;
@@ -50,13 +51,15 @@ public abstract class AbstractPathfinder
      * @param allowDiagonal whether diagonal movement is permitted
      * @param entityHeight  the height of the entity
      * @param entityWidth   the width of the entity
+     * @param options       the navigation options
      */
-    public AbstractPathfinder(int maxIterations, boolean allowDiagonal, double entityHeight, double entityWidth)
+    public AbstractPathfinder(int maxIterations, boolean allowDiagonal, double entityHeight, double entityWidth, NavOptions options)
     {
         this.maxIterations = maxIterations;
         this.allowDiagonal = allowDiagonal;
         this.entityHeight = entityHeight;
         this.entityWidth = entityWidth;
+        this.options = options;
     }
 
     /**
@@ -200,6 +203,14 @@ public abstract class AbstractPathfinder
     public @Nullable NavCapabilities getCapabilities()
     {
         return capabilities;
+    }
+
+    /**
+     * @return the options set when creating the pathfinder, or null
+     */
+    public @Nullable NavOptions getOptions()
+    {
+        return options;
     }
 
     /**

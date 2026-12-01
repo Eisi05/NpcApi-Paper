@@ -74,7 +74,6 @@ public class PathTask
 {
     private static final double GRAVITY = -0.08;
     private static final double TERMINAL_VELOCITY = -3.92;
-    private static final double STEP_HEIGHT = 0.55;
     private static final double STEP_SOUND_DISTANCE = 1.25;
     private static final double CLIMB_SOUND_DISTANCE = 1.5;
     private static final double FALL_SOUND_MIN_DISTANCE = 3.0;
@@ -541,7 +540,8 @@ public class PathTask
                 processDoors();
             cleanupDoors();
 
-            PathMotion.Step special = motion.tick(world, currentPos.getX(), currentPos.getY(), currentPos.getZ(), index, pathMoveTypes, pathPointVectors, speed);
+            PathMotion.Step special = motion.tick(world, currentPos.getX(), currentPos.getY(), currentPos.getZ(), index, pathMoveTypes, pathPointVectors,
+                    speed, path.getStepHeight());
             updatePose();
             if(special != null)
             {
@@ -925,7 +925,7 @@ public class PathTask
             currentSpeed *= MoveType.CROUCH.paceFactor();
 
         double yDiff = targetPoint.getY() - currentPos.getY();
-        if(yDiff > STEP_HEIGHT && currentPos.getY() < targetPoint.getY())
+        if(yDiff > path.getStepHeight() && currentPos.getY() < targetPoint.getY())
             currentSpeed *= UPHILL_SPEED_FACTOR;
 
         if(!this.onGround)
@@ -963,7 +963,7 @@ public class PathTask
         if(world == null)
             return new PhysicsResult(0, false);
 
-        double effectiveStepHeight = bypassCollisionChecks ? STEP_HEIGHT * 2.0 : STEP_HEIGHT;
+        double effectiveStepHeight = bypassCollisionChecks ? path.getStepHeight() * 2.0 : path.getStepHeight();
 
         double stepTargetX = currentPos.getX() + movement.getX();
         double stepTargetY = currentPos.getY() + movement.getY();
@@ -980,8 +980,8 @@ public class PathTask
             double moveLen = Math.sqrt(moveLenSq);
             double desiredLookAhead = Math.clamp(moveLen * 4.5, minLookAhead, 0.8);
 
-            futureGroundY = groundAhead(world, movement, desiredLookAhead);
-            midGroundY = groundAhead(world, movement, desiredLookAhead / 2.0);
+            futureGroundY = groundAhead(world, desiredLookAhead);
+            midGroundY = groundAhead(world, desiredLookAhead / 2.0);
         }
 
         Location targetWaypoint = referenceWaypoint();
@@ -1067,15 +1067,16 @@ public class PathTask
         }
     }
 
-    /**
-     * Ground height at the point {@code lookAhead} blocks ahead of the NPC along the remaining path (or along the current movement once the path ends).
-     */
     private static boolean isSpecialMove(@NotNull MoveType type)
     {
         return type == MoveType.CLIMB || type == MoveType.SWIM || type == MoveType.FLY || type == MoveType.GAP_JUMP;
     }
 
-    private double groundAhead(@NotNull World world, @NotNull Vector movement, double lookAhead)
+    /**
+     * Ground height ahead along the remaining path, stopping at its end or before a special move. Never extrapolate beyond the destination: a higher block
+     * there must not trigger a jump when the NPC is about to stop.
+     */
+    private double groundAhead(@NotNull World world, double lookAhead)
     {
         double tracePosX = currentPos.getX();
         double tracePosY = currentPos.getY();
@@ -1085,10 +1086,7 @@ public class PathTask
         for(int i = index; i < pathPointVectors.size(); i++)
         {
             if(i < pathMoveTypes.size() && isSpecialMove(pathMoveTypes.get(i)))
-            {
-                remainingDist = 0;
                 break;
-            }
 
             Vector wp = pathPointVectors.get(i);
             double toWpX = wp.getX() - tracePosX;
@@ -1103,24 +1101,12 @@ public class PathTask
                     tracePosX += toWpX * ratio;
                     tracePosZ += toWpZ * ratio;
                 }
-                remainingDist = 0;
                 break;
             }
 
             tracePosX = wp.getX();
             tracePosZ = wp.getZ();
             remainingDist -= distToWp;
-        }
-
-        if(remainingDist > 0)
-        {
-            double hMoveLenSq = movement.getX() * movement.getX() + movement.getZ() * movement.getZ();
-            if(hMoveLenSq > 0)
-            {
-                double ratio = remainingDist / Math.sqrt(hMoveLenSq);
-                tracePosX += movement.getX() * ratio;
-                tracePosZ += movement.getZ() * ratio;
-            }
         }
 
         return getGroundY(world, new Vector(tracePosX, tracePosY, tracePosZ));
@@ -1143,7 +1129,7 @@ public class PathTask
 
         if(bypassCollisionChecks)
         {
-            if(support.valid() && support.feetY() <= pos.getY() + STEP_HEIGHT && support.feetY() >= pos.getY() - 0.6)
+            if(support.valid() && support.feetY() <= pos.getY() + path.getStepHeight() && support.feetY() >= pos.getY() - 0.6)
                 return support.feetY();
             return waypointY;
         }
@@ -1171,7 +1157,8 @@ public class PathTask
         if(pathMoveTypes.get(i) == MoveType.FALL)
             return true;
 
-        return i + 1 < pathPoints.size() && pathMoveTypes.get(i + 1) == MoveType.FALL && pathPoints.get(i).getY() - pathPoints.get(i + 1).getY() > STEP_HEIGHT;
+        return i + 1 < pathPoints.size() && pathMoveTypes.get(i + 1) == MoveType.FALL
+                && pathPoints.get(i).getY() - pathPoints.get(i + 1).getY() > path.getStepHeight();
     }
 
     /**
@@ -1799,11 +1786,12 @@ public class PathTask
     }
 
     /**
-     * Resolves the ground under a position, looking as far up as this entity can jump (horses reach higher than players).
+     * Resolves ground support within reach of a step or jump (horses reach higher than players).
      */
     private BoundingBoxPathfinder.FootSupport resolveSupport(@NotNull World world, double x, double y, double z)
     {
-        return BoundingBoxPathfinder.resolveGroundSupport(world, x, y, z, entityWidth, Math.max(1.25, capabilities.maxJumpHeight()), 3.0);
+        return BoundingBoxPathfinder.resolveGroundSupport(world, x, y, z, entityWidth,
+                Math.max(path.getStepHeight(), Math.max(1.25, capabilities.maxJumpHeight())), Math.max(3.0, path.getStepHeight()));
     }
 
     /**
@@ -1871,15 +1859,13 @@ public class PathTask
         if(location.getWorld() == null || !WorldAccess.canAccess(location.getWorld(), location.getBlockX(), location.getBlockZ()))
             return false;
 
-        BoundingBoxPathfinder.FootSupport support = resolveSupport(location.getWorld(), location.getX(), location.getY(), location.getZ());
-        if(support.valid())
+        Location grounded = findSolidGroundBeneath(location);
+        if(grounded != null)
         {
-            Location grounded = findSolidGroundBeneath(location);
-            if(grounded != null)
-            {
-                npc.changeRealLocation(grounded);
-                return true;
-            }
+            npc.changeRealLocation(grounded);
+            currentPos = grounded.toVector();
+            publishPosition();
+            return true;
         }
         return false;
     }
@@ -1896,7 +1882,9 @@ public class PathTask
         if(world == null || capabilities.movement() != MovementMode.GROUND || !WorldAccess.canAccess(world, start.getBlockX(), start.getBlockZ()))
             return null;
 
-        BoundingBoxPathfinder.FootSupport support = resolveSupport(world, start.getX(), start.getY(), start.getZ());
+        // Settling a finished or cancelled walk may lower the NPC onto a floor, but must never snap it up onto a neighbouring block.
+        BoundingBoxPathfinder.FootSupport support = BoundingBoxPathfinder.resolveGroundSupport(world, start.getX(), start.getY(), start.getZ(),
+                entityWidth, 0.0, Math.max(3.0, path.getStepHeight()));
         if(support.valid())
         {
             double targetY = support.feetY();
