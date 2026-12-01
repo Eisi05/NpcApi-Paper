@@ -27,7 +27,6 @@ import de.eisi05.npc.api.wrapper.packets.SetEntityDataPacket;
 import de.eisi05.npc.api.wrapper.packets.SetPlayerTeamPacket;
 import de.eisi05.npc.api.wrapper.packets.TeleportEntityPacket;
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.json.JSONComponentSerializer;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import net.minecraft.network.Connection;
@@ -60,7 +59,6 @@ import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Monster;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Pose;
-import org.bukkit.scoreboard.Team;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -244,8 +242,8 @@ public class NPC extends NpcHolder
     private static @NotNull UUID generateUUID()
     {
         UUID current = UUID.randomUUID();
-        while(Files.exists(NpcApi.plugin.getDataFolder().toPath().resolve("NPC").resolve(current + ".npc.json"))
-                || Files.exists(NpcApi.plugin.getDataFolder().toPath().resolve("NPC").resolve(current + ".json")))
+        Path currentPath = NpcApi.plugin.getDataFolder().toPath().resolve("NPC");
+        while(Files.exists(currentPath.resolve(current + ".npc.json")) || Files.exists(currentPath.resolve(current + ".json")))
             current = UUID.randomUUID();
         return current;
     }
@@ -801,12 +799,6 @@ public class NPC extends NpcHolder
             return;
 
         ServerPlayer wrappedServerPlayer = ((CraftPlayer) player).getHandle();
-        Team team = player.getScoreboard().getEntryTeam(player.getName());
-
-        wrappedServerPlayer.listName = team == null ? wrappedServerPlayer.getName() : CraftChatMessage.fromJSON(
-                JSONComponentSerializer.json().serialize(team.prefix().append(player.name().color(team.hasColor() ? team.color() : NamedTextColor.WHITE))
-                        .append(team.suffix())));
-
         List<Packet<?>> packets = new ArrayList<>();
 
         Arrays.stream(NpcOption.values()).filter(NpcOption::loadBefore)
@@ -1728,6 +1720,24 @@ public class NPC extends NpcHolder
         return nameTag;
     }
 
+    @Override
+    public boolean equals(Object o)
+    {
+        if(this == o)
+            return true;
+        if(!(o instanceof NPC npc))
+            return false;
+
+        UUID uuid = getUUID();
+        return uuid != null && uuid.equals(npc.getUUID());
+    }
+
+    @Override
+    public int hashCode()
+    {
+        return Objects.hashCode(getUUID());
+    }
+
     /**
      * A serializable representation of an NPC that can be stored and later restored. This class handles the conversion between in-memory {@link NPC} objects
      * and their persistent storage format.
@@ -1827,13 +1837,14 @@ public class NPC extends NpcHolder
 
             NPC npc = new NPC(new Location(world1, x, y, z, yaw, pitch), id, name).setClickEvent(clickEvent == null ? clickEvent : clickEvent.initialize());
 
+            npc.suppressAutoUpdate = true;
             if(newOptions != null)
                 newOptions.forEach((s, stringSerializableHashMap) ->
                         stringSerializableHashMap.forEach((s1, serializable) ->
-                                NpcOption.getOption(s1)
-                                        .ifPresent(
-                                                npcOption -> npc.setOption((NpcOption<T, S>) npcOption, (T) npcOption.deserialize(Var.unsafeCast(serializable)),
-                                                        UUID.fromString(s)))));
+                        NpcOption.getOption(s1)
+                                .ifPresent(npcOption -> npc.setOption((NpcOption<T, S>) npcOption, (T) npcOption.deserialize(Var.unsafeCast(serializable)),
+                                        UUID.fromString(s)))));
+            npc.suppressAutoUpdate = false;
 
             npc.createdAt = createdAt == null ? Instant.now() : createdAt;
             return Either.left(npc);

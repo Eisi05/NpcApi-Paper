@@ -21,8 +21,7 @@ public class ConnectionListener implements Listener
     @EventHandler(priority = EventPriority.LOWEST)
     public void onJoin(PlayerJoinEvent event)
     {
-        if(!BedrockConnectionListener.isBedrockPlayer(event.getPlayer()))
-            join(event.getPlayer(), 10L);
+        join(event.getPlayer(), 10L);
     }
 
     static void join(Player player, long delay)
@@ -46,6 +45,7 @@ public class ConnectionListener implements Listener
                 if(!npc.getVisibilityManager().shouldShowToPlayer(player.getUniqueId()))
                     continue;
 
+                npc.hideNpcFromPlayer(player);
                 npc.showNPCToPlayer(player);
                 npc.addWalkingViewer(player);
                 NpcSkin npcSkin = npc.getOption(NpcOption.SKIN, player);

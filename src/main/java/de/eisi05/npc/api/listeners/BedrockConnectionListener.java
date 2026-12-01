@@ -33,8 +33,8 @@ public class BedrockConnectionListener
                 event ->
                 {
                     Player player = Bukkit.getPlayer(event.connection().javaUuid());
-                    if(player != null)
-                        ConnectionListener.join(player, 5L);
+                    if(player != null && isBedrockPlayer(player))
+                        ConnectionListener.join(player, 15L);
                 });
     }
 }
