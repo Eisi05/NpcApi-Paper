@@ -1,6 +1,7 @@
 package de.eisi05.npc.api.pathfinding;
 
 import de.eisi05.npc.api.pathfinding.movement.MoveType;
+import de.eisi05.npc.api.pathfinding.movement.NavOptions;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.World;
@@ -24,6 +25,7 @@ public class Path implements ConfigurationSerializable
     private final List<Location> locations;
     private final List<Location> waypoints;
     private final List<MoveType> moves;
+    private final double stepHeight;
 
     private volatile String name;
 
@@ -47,14 +49,31 @@ public class Path implements ConfigurationSerializable
      */
     public Path(@NotNull List<Location> nodes, @Nullable List<Location> waypoints, @Nullable List<MoveType> moves)
     {
+        this(nodes, waypoints, moves, NavOptions.DEFAULT_STEP_HEIGHT);
+    }
+
+    /**
+     * Constructs a path with the step height used to plan and walk it.
+     *
+     * @param nodes      the ordered list of points
+     * @param waypoints  the waypoints the path was calculated with, may be null
+     * @param moves      one move type per node, or null if unknown
+     * @param stepHeight highest ledge walked up without jumping, in blocks; negative values are clamped to zero
+     * @throws IllegalArgumentException if stepHeight is not finite or moves has a different size from nodes
+     */
+    public Path(@NotNull List<Location> nodes, @Nullable List<Location> waypoints, @Nullable List<MoveType> moves, double stepHeight)
+    {
         if(moves != null && moves.size() != nodes.size())
             throw new IllegalArgumentException("moves must have the same size as nodes");
+        if(!Double.isFinite(stepHeight))
+            throw new IllegalArgumentException("stepHeight must be finite");
 
         // Paths are handed between threads (async search -> region thread), so they own private, immutable copies of everything
         this.locations = copyLocations(nodes);
         this.vectors = locations.stream().map(Location::toVector).toList();
         this.waypoints = waypoints == null ? null : copyLocations(waypoints);
         this.moves = moves == null ? null : List.copyOf(moves);
+        this.stepHeight = Math.max(0.0, stepHeight);
     }
 
     /**
@@ -66,10 +85,21 @@ public class Path implements ConfigurationSerializable
      */
     public Path(@NotNull List<Vector> nodes, @NotNull World world, @Nullable List<Location> waypoints)
     {
-        this.vectors = nodes.stream().map(Vector::clone).toList();
-        this.locations = nodes.stream().map(vector -> new Location(world, vector.getX(), vector.getY(), vector.getZ())).toList();
-        this.waypoints = waypoints == null ? null : copyLocations(waypoints);
-        this.moves = null;
+        this(nodes, world, waypoints, NavOptions.DEFAULT_STEP_HEIGHT);
+    }
+
+    /**
+     * Constructs a path from vectors with an explicit step height.
+     *
+     * @param nodes      the ordered list of points
+     * @param world      the world the points are in
+     * @param waypoints  the waypoints the path was calculated with, may be null
+     * @param stepHeight highest ledge walked up without jumping, in blocks; negative values are clamped to zero
+     * @throws IllegalArgumentException if stepHeight is not finite
+     */
+    public Path(@NotNull List<Vector> nodes, @NotNull World world, @Nullable List<Location> waypoints, double stepHeight)
+    {
+        this(nodes.stream().map(vector -> new Location(world, vector.getX(), vector.getY(), vector.getZ())).toList(), waypoints, null, stepHeight);
     }
 
     private static @NotNull List<Location> copyLocations(@NotNull List<Location> source)
@@ -100,7 +130,8 @@ public class Path implements ConfigurationSerializable
         if(map.get("moves") instanceof List<?> raw && raw.size() == locations.size())
             moves = raw.stream().map(entry -> parseMove(String.valueOf(entry))).toList();
 
-        return new Path(locations, (List<Location>) map.get("waypoints"), moves);
+        double stepHeight = map.get("stepHeight") instanceof Number value ? value.doubleValue() : NavOptions.DEFAULT_STEP_HEIGHT;
+        return new Path(locations, (List<Location>) map.get("waypoints"), moves, stepHeight);
     }
 
     private static @NotNull MoveType parseMove(@Nullable String name)
@@ -124,6 +155,14 @@ public class Path implements ConfigurationSerializable
     public @NotNull List<MoveType> getMoves()
     {
         return moves != null ? moves : Collections.nCopies(locations.size(), MoveType.WALK);
+    }
+
+    /**
+     * @return the highest ledge walked up without jumping, in blocks (0.55 for paths created without an explicit value)
+     */
+    public double getStepHeight()
+    {
+        return stepHeight;
     }
 
     /**
@@ -152,7 +191,7 @@ public class Path implements ConfigurationSerializable
                 reversedMoves.add(j == 0 ? MoveType.WALK : moves.get(n - j).reversed());
         }
 
-        return new Path(locations.reversed(), waypoints == null ? null : waypoints.reversed(), reversedMoves)
+        return new Path(locations.reversed(), waypoints == null ? null : waypoints.reversed(), reversedMoves, stepHeight)
                 .setName(name);
     }
 
@@ -216,6 +255,8 @@ public class Path implements ConfigurationSerializable
         map.put("waypoints", waypoints == null ? new ArrayList<>() : new ArrayList<>(waypoints));
         if(moves != null)
             map.put("moves", moves.stream().map(Enum::name).toList());
+        if(stepHeight != NavOptions.DEFAULT_STEP_HEIGHT)
+            map.put("stepHeight", stepHeight);
         return map;
     }
 
@@ -240,6 +281,8 @@ public class Path implements ConfigurationSerializable
         private final List<SerializableLocation> locations;
         private final List<SerializableLocation> waypoints;
         private final List<String> moves;
+        // Boxed so paths serialized before this field existed retain the default, rather than a zero step height.
+        private final Double stepHeight;
 
         private final String name;
 
@@ -253,6 +296,7 @@ public class Path implements ConfigurationSerializable
             locations = new ArrayList<>(path.locations.stream().map(SerializableLocation::new).toList());
             waypoints = path.waypoints == null ? null : new ArrayList<>(path.waypoints.stream().map(SerializableLocation::new).toList());
             moves = path.moves == null ? null : new ArrayList<>(path.moves.stream().map(Enum::name).toList());
+            stepHeight = path.stepHeight;
             name = path.getName();
         }
 
@@ -281,7 +325,7 @@ public class Path implements ConfigurationSerializable
             List<Location> wp = waypoints == null ? null : waypoints.stream().map(serializableLocation -> serializableLocation.toLocation(fallbackWorld))
                     .filter(location -> location.getWorld() != null).toList();
 
-            return new Path(nodes, wp, nodeMoves).setName(name);
+            return new Path(nodes, wp, nodeMoves, stepHeight == null ? NavOptions.DEFAULT_STEP_HEIGHT : stepHeight).setName(name);
         }
 
         /**

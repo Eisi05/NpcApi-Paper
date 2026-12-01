@@ -30,8 +30,6 @@ import java.util.function.BiConsumer;
  */
 public class AStarPathfinder extends AbstractPathfinder
 {
-    private final NavOptions options;
-
     /**
      * Constructs an A* pathfinder with {@link NavOptions#natural()} (smoothing enabled).
      *
@@ -56,8 +54,7 @@ public class AStarPathfinder extends AbstractPathfinder
      */
     public AStarPathfinder(int maxIterations, boolean allowDiagonal, double entityHeight, double entityWidth, @NotNull NavOptions options)
     {
-        super(maxIterations, allowDiagonal, entityHeight, entityWidth);
-        this.options = options.copy();
+        super(maxIterations, allowDiagonal, entityHeight, entityWidth, options.copy());
     }
 
     /**
