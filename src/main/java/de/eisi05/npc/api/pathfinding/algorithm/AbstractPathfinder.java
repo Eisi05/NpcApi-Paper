@@ -41,8 +41,10 @@ public abstract class AbstractPathfinder
     private @Nullable NavCapabilities capabilities;
     private @Nullable BooleanSupplier cancellation;
     private @Nullable PathVisualizer visualizer;
+    private boolean snapshotOnIterationLimit;
     private PathingResult lastResult = PathingResult.NO_PATH;
     private int lastIterations;
+    private @Nullable GridSearch.Snapshot lastSnapshot;
 
     /**
      * Constructs a new AbstractPathfinder with the specified configuration.
@@ -182,6 +184,20 @@ public abstract class AbstractPathfinder
     }
 
     /**
+     * Whether a {@link GridSearch.Snapshot} is captured when a search stops because it exceeded the iteration limit
+     * ({@link PathingResult#ITERATIONS_EXCEEDED}). The snapshot copies every explored node, so it is only worth capturing when the search may be continued
+     * through {@link #continueSearch(GridSearch.Snapshot, int, BiConsumer)}. Disabled by default.
+     *
+     * @param snapshotOnIterationLimit true to keep a snapshot on iteration-limit stops
+     * @return this pathfinder
+     */
+    public @NotNull AbstractPathfinder useSnapshotOnIterationLimit(boolean snapshotOnIterationLimit)
+    {
+        this.snapshotOnIterationLimit = snapshotOnIterationLimit;
+        return this;
+    }
+
+    /**
      * @return the visualizer set with {@link #useVisualizer(Consumer)} or {@link #usePathVisualizer(PathVisualizer)}, or null
      */
     protected @Nullable PathVisualizer visualizer()
@@ -233,15 +249,61 @@ public abstract class AbstractPathfinder
     }
 
     /**
-     * Records the outcome of a search. Called by implementations at the end of {@link #getPathResult}.
+     * Returns a snapshot of the search state if the most recent calculation stopped because it exceeded the iteration limit
+     * ({@link PathingResult#ITERATIONS_EXCEEDED}), or null otherwise. The snapshot can be passed to {@link #continueSearch} to resume the search with a
+     * new iteration budget instead of starting over.
      *
-     * @param result     the outcome
-     * @param iterations the iterations used
+     * @return the snapshot, or null
      */
-    protected void report(@NotNull PathingResult result, int iterations)
+    public @Nullable GridSearch.Snapshot getLastSnapshot()
     {
-        this.lastResult = result;
-        this.lastIterations = iterations;
+        return lastSnapshot;
+    }
+
+    /**
+     * Continues a search that previously stopped because it exceeded its iteration limit. The snapshot (returned by {@link #getLastSnapshot()} of any
+     * pathfinder instance) carries everything the search needs - environment, explored nodes, open heap and goal - so no start/end locations have to be
+     * given again; this instance only supplies the cancellation check and the visualizer. If the continued search exceeds the budget again, a fresh
+     * snapshot is available through {@link #getLastSnapshot()}, so continuations can be chained.
+     *
+     * @param snapshot         the snapshot to continue from
+     * @param maxIterations    additional iterations this continuation may use
+     * @param progressListener progress listener, same contract as {@link #getPathResult}
+     * @return the path if the continued search reaches the goal, null otherwise; check {@link #getLastResult()} for the reason
+     */
+    public @Nullable PathResult continueSearch(@NotNull GridSearch.Snapshot snapshot, int maxIterations,
+                                               @Nullable BiConsumer<Double, Integer> progressListener)
+    {
+        GridSearch search = GridSearch.resume(snapshot, maxIterations);
+        search.setCancellation(cancellation());
+        search.setVisualizer(visualizer());
+        PathResult path = search.continueSearch(progressListener);
+        report(search);
+        return path;
+    }
+
+    /**
+     * Records that pathing could not be performed because the source and target are in different worlds.
+     * Resets the iteration count and clears the last snapshot for this result.
+     */
+    protected void reportDifferentWorlds()
+    {
+        this.lastResult = PathingResult.DIFFERENT_WORLDS;
+        this.lastIterations = 0;
+        this.lastSnapshot = null;
+    }
+
+    /**
+     * Records the outcome of a finished {@link GridSearch}, including a {@link GridSearch.Snapshot} when the search stopped because it exceeded its
+     * iteration limit.
+     *
+     * @param search the finished search
+     */
+    protected void report(@NotNull GridSearch search)
+    {
+        this.lastResult = search.result();
+        this.lastIterations = search.iterations();
+        this.lastSnapshot = search.result() == PathingResult.ITERATIONS_EXCEEDED && snapshotOnIterationLimit ? search.snapshot() : null;
     }
 
     /**

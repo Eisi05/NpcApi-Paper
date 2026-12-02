@@ -1,7 +1,6 @@
 package de.eisi05.npc.api.pathfinding.algorithm;
 
 import de.eisi05.npc.api.pathfinding.PathResult;
-import de.eisi05.npc.api.pathfinding.PathingResult;
 import de.eisi05.npc.api.pathfinding.environment.LiveBlockView;
 import de.eisi05.npc.api.pathfinding.environment.NavSpace;
 import de.eisi05.npc.api.pathfinding.movement.MoveType;
@@ -91,7 +90,7 @@ public class AStarPathfinder extends AbstractPathfinder
         World world = start.getWorld();
         if(world == null || end.getWorld() == null || !world.equals(end.getWorld()))
         {
-            report(PathingResult.DIFFERENT_WORLDS, 0);
+            reportDifferentWorlds();
             return null;
         }
 
@@ -105,7 +104,7 @@ public class AStarPathfinder extends AbstractPathfinder
         }
         finally
         {
-            report(search.result(), search.iterations());
+            report(search);
         }
     }
 }
