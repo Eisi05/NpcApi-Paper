@@ -44,6 +44,11 @@ public class NpcManager
     public static Map<String, Exception> loadExceptions = new ConcurrentHashMap<>();
 
     /**
+     * File name suffixes an NPC file can have (current format first, then legacy ones).
+     */
+    private static final String[] NPC_FILE_SUFFIXES = {".npc.json", ".json", ".npc"};
+
+    /**
      * Adds an NPC to the manager's list.
      *
      * @param npc the NPC to add
@@ -62,7 +67,7 @@ public class NpcManager
      */
     public static @NotNull Collection<NPC> getList()
     {
-        return Collections.unmodifiableCollection(npcById.values());
+        return npcById.values().stream().distinct().toList();
     }
 
     /**
@@ -216,6 +221,67 @@ public class NpcManager
     }
 
     /**
+     * Returns a snapshot of all monster NPCs that are currently not spawned, because the difficulty of their world is set to peaceful.
+     *
+     * @return a non-null, unmodifiable copy mapping each {@link NPC.SerializedNPC} to the location it will be spawned at
+     */
+    public static @NotNull Map<NPC.SerializedNPC, Location> getMonsterNPCs()
+    {
+        return Map.copyOf(monsterNPCs);
+    }
+
+    /**
+     * Gets the exception that occurred while loading the file of the given NPC, if there is one.
+     * <p>
+     * {@link #loadExceptions} is keyed by file name, so this checks every file name an NPC could have been saved with.
+     *
+     * @param npcId the UUID of the NPC
+     * @return the load exception, or {@code null} if none was recorded for this NPC
+     */
+    public static @Nullable Exception getLoadException(@NotNull UUID npcId)
+    {
+        for(String suffix : NPC_FILE_SUFFIXES)
+        {
+            Exception exception = loadExceptions.get(npcId + suffix);
+            if(exception != null)
+                return exception;
+        }
+        return null;
+    }
+
+    /**
+     * Permanently deletes an NPC that is currently not loaded (either waiting for its world or a monster in a peaceful world). The NPC is removed from the
+     * internal maps, its save file is deleted and any recorded load exception is cleared.
+     *
+     * @param serializedNPC the unloaded NPC to delete
+     * @return {@code true} if the NPC was removed from memory or at least one file was deleted
+     */
+    public static boolean deleteUnloadedNpc(@NotNull NPC.SerializedNPC serializedNPC)
+    {
+        boolean removed = monsterNPCs.remove(serializedNPC) != null;
+
+        boolean[] wasQueued = {false};
+        toLoadNPCs.computeIfPresent(serializedNPC.getWorld(), (k, list) ->
+        {
+            wasQueued[0] = list.remove(serializedNPC);
+            return list.isEmpty() ? null : list;
+        });
+        removed |= wasQueued[0];
+
+        File folder = new File(NpcApi.plugin.getDataFolder(), "NPC");
+        for(String suffix : NPC_FILE_SUFFIXES)
+        {
+            String fileName = serializedNPC.getId() + suffix;
+            loadExceptions.remove(fileName);
+
+            File file = new File(folder, fileName);
+            if(file.exists() && file.delete())
+                removed = true;
+        }
+        return removed;
+    }
+
+    /**
      * Loads NPCs from disk files in the plugin data folder. Logs the count of successfully and unsuccessfully loaded NPCs.
      */
     public static void loadNPCs()
@@ -336,7 +402,10 @@ public class NpcManager
 
                 NPC npc = either.left().get();
                 if(npc.isMonster() && world.getDifficulty() == Difficulty.PEACEFUL)
-                    throw new RuntimeException("NPC is a Monster entity, but the difficulty is set to peaceful!");
+                {
+                    monsterNPCs.put(serializedNPC, npc.getLocation());
+                    continue;
+                }
 
                 loadNpc(npc);
             }

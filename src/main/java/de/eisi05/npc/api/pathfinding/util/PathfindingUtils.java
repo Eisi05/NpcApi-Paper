@@ -4,11 +4,14 @@ import de.eisi05.npc.api.NpcApi;
 import de.eisi05.npc.api.objects.NpcConfig;
 import de.eisi05.npc.api.pathfinding.Path;
 import de.eisi05.npc.api.pathfinding.PathResult;
+import de.eisi05.npc.api.pathfinding.PathSnapshot;
 import de.eisi05.npc.api.pathfinding.PathingResult;
 import de.eisi05.npc.api.pathfinding.algorithm.AbstractPathfinder;
+import de.eisi05.npc.api.pathfinding.algorithm.GridSearch;
 import de.eisi05.npc.api.pathfinding.environment.ChunkSnapshotView;
 import de.eisi05.npc.api.pathfinding.movement.MoveType;
 import de.eisi05.npc.api.pathfinding.movement.NavCapabilities;
+import de.eisi05.npc.api.pathfinding.movement.NavOptions;
 import de.eisi05.npc.api.scheduler.PluginTask;
 import de.eisi05.npc.api.scheduler.SchedulerProvider;
 import org.bukkit.Location;
@@ -71,7 +74,7 @@ public class PathfindingUtils
             {
                 future.complete(findPathInternal(builder.factory, builder.waypoints, builder.maxIterations, builder.allowDiagonalMovement,
                         builder.entityHeight, builder.entityWidth, builder.capabilities, builder.progressListener,
-                        future::isCancelled, builder.visualizer));
+                        future::isCancelled, builder.visualizer, builder.snapshotOnIterationLimit));
             }
             catch(PathfindingException e)
             {
@@ -127,7 +130,106 @@ public class PathfindingUtils
     {
         return findPathInternal(builder.factory, builder.waypoints, builder.maxIterations, builder.allowDiagonalMovement,
                 builder.entityHeight, builder.entityWidth, builder.capabilities, builder.progressListener,
-                builder.cancelled, builder.visualizer);
+                builder.cancelled, builder.visualizer, builder.snapshotOnIterationLimit);
+    }
+
+    /**
+     * Synchronously resumes a pathfinding request that previously failed with {@link PathingResult#ITERATIONS_EXCEEDED}. The paused segment search gets
+     * {@code additionalIterations} more expansions; the remaining waypoint segments are calculated with the snapshot's stored parameters. If the
+     * continued search exceeds the limit again, the thrown {@link PathfindingException} carries an updated {@link PathSnapshot} that can be passed to
+     * this method again.
+     *
+     * @param snapshot            the snapshot to continue from, see {@link PathfindingException#getSnapshot()}
+     * @param additionalIterations how many more iterations the paused segment may use
+     * @param progressListener    A listener that receives a completion percentage between 0.0 and 1.0 and the current iteration count
+     * @return the calculated {@link Path} containing all intermediate locations
+     * @throws PathfindingException if the continued search still cannot find a path
+     */
+    public static @NotNull Path continuePath(@NotNull PathSnapshot snapshot, int additionalIterations,
+                                             @Nullable BiConsumer<Double, Integer> progressListener) throws PathfindingException
+    {
+        return continuePath(snapshot, additionalIterations, progressListener, null);
+    }
+
+    /**
+     * Synchronously resumes a pathfinding request that previously failed with {@link PathingResult#ITERATIONS_EXCEEDED}, like
+     * {@link #continuePath(PathSnapshot, int, BiConsumer)} but additionally reports search events to the given visualizer.
+     *
+     * @param snapshot            the snapshot to continue from, see {@link PathfindingException#getSnapshot()}
+     * @param additionalIterations how many more iterations the paused segment may use
+     * @param progressListener    A listener that receives a completion percentage between 0.0 and 1.0 and the current iteration count
+     * @param visualizer          a visualizer that receives search events, or null
+     * @return the calculated {@link Path} containing all intermediate locations
+     * @throws PathfindingException if the continued search still cannot find a path
+     */
+    public static @NotNull Path continuePath(@NotNull PathSnapshot snapshot, int additionalIterations,
+                                             @Nullable BiConsumer<Double, Integer> progressListener, @Nullable PathVisualizer visualizer)
+            throws PathfindingException
+    {
+        return findPathInternal(snapshot.factory(), snapshot.waypoints(), snapshot.maxIterations(), snapshot.allowDiagonalMovement(),
+                snapshot.entityHeight(), snapshot.entityWidth(), snapshot.capabilities(), progressListener,
+                null, visualizer, true, snapshot, additionalIterations);
+    }
+
+    /**
+     * Asynchronously resumes a pathfinding request that previously failed with {@link PathingResult#ITERATIONS_EXCEEDED}. See
+     * {@link #continuePath(PathSnapshot, int, BiConsumer)} for details; cancelling the returned future stops the continued search.
+     *
+     * @param snapshot            the snapshot to continue from, see {@link PathfindingException#getSnapshot()}
+     * @param additionalIterations how many more iterations the paused segment may use
+     * @param progressListener    A listener that receives a completion percentage between 0.0 and 1.0 and the current iteration count
+     * @return a {@link CompletableFuture} that completes with the calculated {@link Path}
+     */
+    public static @NotNull CompletableFuture<Path> continuePathAsync(@NotNull PathSnapshot snapshot, int additionalIterations,
+                                                                     @Nullable BiConsumer<Double, Integer> progressListener)
+    {
+        return continuePathAsync(snapshot, additionalIterations, progressListener, null);
+    }
+
+    /**
+     * Asynchronously resumes a pathfinding request that previously failed with {@link PathingResult#ITERATIONS_EXCEEDED}, like
+     * {@link #continuePathAsync(PathSnapshot, int, BiConsumer)} but additionally reports search events to the given visualizer.
+     *
+     * @param snapshot            the snapshot to continue from, see {@link PathfindingException#getSnapshot()}
+     * @param additionalIterations how many more iterations the paused segment may use
+     * @param progressListener    A listener that receives a completion percentage between 0.0 and 1.0 and the current iteration count
+     * @param visualizer          a visualizer that receives search events, or null
+     * @return a {@link CompletableFuture} that completes with the calculated {@link Path}
+     */
+    public static @NotNull CompletableFuture<Path> continuePathAsync(@NotNull PathSnapshot snapshot, int additionalIterations,
+                                                                     @Nullable BiConsumer<Double, Integer> progressListener,
+                                                                     @Nullable PathVisualizer visualizer)
+    {
+        CompletableFuture<Path> future = new CompletableFuture<>();
+
+        PluginTask task = SchedulerProvider.get().runAsync(() ->
+        {
+            if(future.isCancelled())
+                return;
+
+            try
+            {
+                future.complete(findPathInternal(snapshot.factory(), snapshot.waypoints(), snapshot.maxIterations(),
+                        snapshot.allowDiagonalMovement(), snapshot.entityHeight(), snapshot.entityWidth(), snapshot.capabilities(),
+                        progressListener, future::isCancelled, visualizer, true, snapshot, additionalIterations));
+            }
+            catch(PathfindingException e)
+            {
+                if(e.getReason() != PathingResult.CANCELLED)
+                    future.completeExceptionally(new CompletionException(e));
+            }
+            catch(Throwable throwable)
+            {
+                future.completeExceptionally(throwable);
+            }
+        });
+
+        future.whenComplete((result, error) ->
+        {
+            if(future.isCancelled())
+                task.cancel();
+        });
+        return future;
     }
 
     /**
@@ -136,7 +238,21 @@ public class PathfindingUtils
     private static @NotNull Path findPathInternal(@Nullable AbstractPathfinder.PathfinderFactory<?> factory, @NotNull List<Location> waypoints, int maxIterations,
                                                   boolean allowDiagonalMovement, double entityHeight, double entityWidth, @Nullable NavCapabilities capabilities,
                                                   @Nullable BiConsumer<Double, Integer> progressListener, @Nullable BooleanSupplier cancelled,
-                                                  @Nullable PathVisualizer visualizer)
+                                                  @Nullable PathVisualizer visualizer, boolean snapshotOnIterationLimit)
+            throws PathfindingException
+    {
+        return findPathInternal(factory, waypoints, maxIterations, allowDiagonalMovement, entityHeight, entityWidth, capabilities,
+                progressListener, cancelled, visualizer, snapshotOnIterationLimit, null, 0);
+    }
+
+    /**
+     * Internal implementation of pathfinding logic, optionally resuming a paused request.
+     */
+    private static @NotNull Path findPathInternal(@Nullable AbstractPathfinder.PathfinderFactory<?> factory, @NotNull List<Location> waypoints, int maxIterations,
+                                                  boolean allowDiagonalMovement, double entityHeight, double entityWidth, @Nullable NavCapabilities capabilities,
+                                                  @Nullable BiConsumer<Double, Integer> progressListener, @Nullable BooleanSupplier cancelled,
+                                                  @Nullable PathVisualizer visualizer, boolean snapshotOnIterationLimit, @Nullable PathSnapshot resume,
+                                                  int resumeAdditionalIterations)
             throws PathfindingException
     {
         if(waypoints.size() < 2)
@@ -146,17 +262,32 @@ public class PathfindingUtils
         List<MoveType> fullMoves = new ArrayList<>();
         int totalSegments = waypoints.size() - 1;
 
-        AbstractPathfinder pathfinder = (factory == null ? NpcApi.config.pathfinderFactory() : factory)
+        int startSegment = 0;
+        int completedIterations = 0;
+        GridSearch.Snapshot pendingSearch = null;
+        if(resume != null)
+        {
+            fullPathPoints.addAll(resume.points());
+            fullMoves.addAll(resume.moves());
+            completedIterations = resume.completedIterations();
+            startSegment = resume.segmentIndex();
+            pendingSearch = resume.searchSnapshot();
+        }
+
+        AbstractPathfinder.PathfinderFactory<?> selectedFactory = factory == null ? NpcApi.config.pathfinderFactory() : factory;
+        double stepHeight = selectedFactory.getOptions() == null ? NavOptions.DEFAULT_STEP_HEIGHT : selectedFactory.getOptions().getStepHeight();
+        AbstractPathfinder pathfinder = selectedFactory
                 .create(maxIterations, allowDiagonalMovement, entityHeight, entityWidth)
                 .useCapabilities(capabilities)
                 .useCancellation(cancelled)
-                .usePathVisualizer(visualizer);
+                .usePathVisualizer(visualizer)
+                .useSnapshotOnIterationLimit(snapshotOnIterationLimit);
 
         World world = waypoints.getFirst().getWorld();
         if(world != null)
             pathfinder.useBlockView(ChunkSnapshotView.create(world, waypoints));
 
-        for(int i = 0; i < totalSegments; i++)
+        for(int i = startSegment; i < totalSegments; i++)
         {
             if(cancelled != null && cancelled.getAsBoolean())
                 throw new PathfindingException("Pathfinding was cancelled", PathingResult.CANCELLED);
@@ -165,14 +296,31 @@ public class PathfindingUtils
             Location end = waypoints.get(i + 1);
 
             final int currentSegmentIndex = i;
-            PathResult segment = pathfinder.getPathResult(start, end, (segmentProgress, iterations) ->
+            final int iterationsBefore = completedIterations;
+            PathResult segment;
+            if(pendingSearch != null)
             {
-                if(progressListener != null)
+                segment = pathfinder.continueSearch(pendingSearch, resumeAdditionalIterations, (segmentProgress, iterations) ->
                 {
-                    double overallProgress = (currentSegmentIndex + segmentProgress) / totalSegments;
-                    progressListener.accept(overallProgress, iterations);
-                }
-            });
+                    if(progressListener != null)
+                    {
+                        double overallProgress = (currentSegmentIndex + segmentProgress) / totalSegments;
+                        progressListener.accept(overallProgress, iterationsBefore + iterations);
+                    }
+                });
+                pendingSearch = null;
+            }
+            else
+            {
+                segment = pathfinder.getPathResult(start, end, (segmentProgress, iterations) ->
+                {
+                    if(progressListener != null)
+                    {
+                        double overallProgress = (currentSegmentIndex + segmentProgress) / totalSegments;
+                        progressListener.accept(overallProgress, iterationsBefore + iterations);
+                    }
+                });
+            }
 
             if(segment == null)
             {
@@ -189,7 +337,10 @@ public class PathfindingUtils
                     case INVALID_START, INVALID_END -> "the location is not usable for this kind of entity";
                     default -> "no route exists (" + used + " positions explored): the target is blocked or needs a move this entity cannot perform";
                 };
-                throw new PathfindingException(prefix + detail, reason, used);
+                PathSnapshot nextSnapshot = reason == PathingResult.ITERATIONS_EXCEEDED && pathfinder.getLastSnapshot() != null
+                        ? new PathSnapshot(pathfinder.getLastSnapshot(), selectedFactory, waypoints, maxIterations, allowDiagonalMovement,
+                        entityHeight, entityWidth, capabilities, i, fullPathPoints, fullMoves, completedIterations) : null;
+                throw new PathfindingException(prefix + detail, reason, used, nextSnapshot);
             }
 
             List<Location> segmentPoints = new ArrayList<>(segment.points());
@@ -205,8 +356,9 @@ public class PathfindingUtils
                 fullPathPoints.add(location.clone());
             fullMoves.addAll(segmentMoves);
 
+            completedIterations += pathfinder.getLastIterations();
             if(progressListener != null)
-                progressListener.accept((currentSegmentIndex + 1.0) / totalSegments, 0);
+                progressListener.accept((currentSegmentIndex + 1.0) / totalSegments, completedIterations);
         }
 
         if(!fullPathPoints.isEmpty() && !waypoints.isEmpty())
@@ -218,7 +370,7 @@ public class PathfindingUtils
             finalPathPoint.setPitch(finalWaypoint.getPitch());
         }
 
-        return new Path(fullPathPoints, waypoints, fullMoves);
+        return new Path(fullPathPoints, waypoints, fullMoves, stepHeight);
     }
 
     /**
@@ -228,6 +380,7 @@ public class PathfindingUtils
     {
         private final PathingResult reason;
         private final int iterations;
+        private final @Nullable PathSnapshot snapshot;
 
         public PathfindingException(String message)
         {
@@ -241,9 +394,15 @@ public class PathfindingUtils
 
         public PathfindingException(String message, @NotNull PathingResult reason, int iterations)
         {
+            this(message, reason, iterations, null);
+        }
+
+        public PathfindingException(String message, @NotNull PathingResult reason, int iterations, @Nullable PathSnapshot snapshot)
+        {
             super(message);
             this.reason = reason;
             this.iterations = iterations;
+            this.snapshot = snapshot;
         }
 
         /**
@@ -260,6 +419,18 @@ public class PathfindingUtils
         public int getIterations()
         {
             return iterations;
+        }
+
+        /**
+         * Returns the paused pathfinding request captured when pathfinding stopped because it exceeded the iteration limit
+         * ({@link PathingResult#ITERATIONS_EXCEEDED}), or null for every other reason. Pass it to {@link #continuePath(PathSnapshot, int, BiConsumer)}
+         * or {@link #continuePathAsync(PathSnapshot, int, BiConsumer)} to resume the search later and obtain the finished {@link Path}.
+         *
+         * @return the snapshot, or null
+         */
+        public @Nullable PathSnapshot getSnapshot()
+        {
+            return snapshot;
         }
 
         @Override
@@ -295,6 +466,7 @@ public class PathfindingUtils
         private @Nullable BiConsumer<Double, Integer> progressListener;
         private @Nullable BooleanSupplier cancelled;
         private @Nullable PathVisualizer visualizer;
+        private boolean snapshotOnIterationLimit;
 
         private PathfindingBuilder(@NotNull List<Location> waypoints)
         {
@@ -411,6 +583,20 @@ public class PathfindingUtils
         }
 
         /**
+         * Whether a {@link PathSnapshot} is captured when a segment exceeds the iteration limit, so the search can later be resumed through
+         * {@link #continuePath(PathSnapshot, int, BiConsumer)} or {@link #continuePathAsync(PathSnapshot, int, BiConsumer)}. Capturing the snapshot copies
+         * every explored node, so it is disabled by default; enable it only for searches that may be continued.
+         *
+         * @param snapshotOnIterationLimit true to keep a snapshot on iteration-limit stops
+         * @return this builder
+         */
+        public @NotNull PathfindingBuilder snapshotOnIterationLimit(boolean snapshotOnIterationLimit)
+        {
+            this.snapshotOnIterationLimit = snapshotOnIterationLimit;
+            return this;
+        }
+
+        /**
          * Builds and executes the pathfinding request synchronously.
          *
          * @return the calculated {@link Path}
@@ -422,7 +608,7 @@ public class PathfindingUtils
             if(waypoints == null)
                 throw new IllegalArgumentException("Waypoints must be set before building.");
             return findPathInternal(factory, waypoints, maxIterations, allowDiagonalMovement, entityHeight, entityWidth, capabilities,
-                    progressListener, cancelled, visualizer);
+                    progressListener, cancelled, visualizer, snapshotOnIterationLimit);
         }
 
         /**

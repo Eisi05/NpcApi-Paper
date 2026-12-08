@@ -1,7 +1,6 @@
 package de.eisi05.npc.api.pathfinding.algorithm;
 
 import de.eisi05.npc.api.pathfinding.PathResult;
-import de.eisi05.npc.api.pathfinding.PathingResult;
 import de.eisi05.npc.api.pathfinding.environment.LiveBlockView;
 import de.eisi05.npc.api.pathfinding.environment.NavSpace;
 import de.eisi05.npc.api.pathfinding.movement.MoveType;
@@ -30,8 +29,6 @@ import java.util.function.BiConsumer;
  */
 public class AStarPathfinder extends AbstractPathfinder
 {
-    private final NavOptions options;
-
     /**
      * Constructs an A* pathfinder with {@link NavOptions#natural()} (smoothing enabled).
      *
@@ -56,8 +53,7 @@ public class AStarPathfinder extends AbstractPathfinder
      */
     public AStarPathfinder(int maxIterations, boolean allowDiagonal, double entityHeight, double entityWidth, @NotNull NavOptions options)
     {
-        super(maxIterations, allowDiagonal, entityHeight, entityWidth);
-        this.options = options.copy();
+        super(maxIterations, allowDiagonal, entityHeight, entityWidth, options.copy());
     }
 
     /**
@@ -94,7 +90,7 @@ public class AStarPathfinder extends AbstractPathfinder
         World world = start.getWorld();
         if(world == null || end.getWorld() == null || !world.equals(end.getWorld()))
         {
-            report(PathingResult.DIFFERENT_WORLDS, 0);
+            reportDifferentWorlds();
             return null;
         }
 
@@ -108,7 +104,7 @@ public class AStarPathfinder extends AbstractPathfinder
         }
         finally
         {
-            report(search.result(), search.iterations());
+            report(search);
         }
     }
 }

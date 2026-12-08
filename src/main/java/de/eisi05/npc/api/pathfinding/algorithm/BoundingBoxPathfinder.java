@@ -2,7 +2,6 @@ package de.eisi05.npc.api.pathfinding.algorithm;
 
 import de.eisi05.npc.api.NpcApi;
 import de.eisi05.npc.api.pathfinding.PathResult;
-import de.eisi05.npc.api.pathfinding.PathingResult;
 import de.eisi05.npc.api.pathfinding.environment.BlockProfile;
 import de.eisi05.npc.api.pathfinding.environment.NavSpace;
 import de.eisi05.npc.api.pathfinding.environment.WorldAccess;
@@ -28,7 +27,6 @@ import java.util.function.BiConsumer;
 public class BoundingBoxPathfinder extends AbstractPathfinder
 {
     private final double gridStep;
-    private final NavOptions options;
 
     /**
      * Constructs a new BoundingBoxPathfinder with default step and movement settings.
@@ -87,9 +85,8 @@ public class BoundingBoxPathfinder extends AbstractPathfinder
     public BoundingBoxPathfinder(int maxIterations, boolean allowDiagonal, double entityHeight, double entityWidth, double gridStep,
                                  @NotNull NavOptions options)
     {
-        super(maxIterations, allowDiagonal, entityHeight, entityWidth);
+        super(maxIterations, allowDiagonal, entityHeight, entityWidth, options.copy());
         this.gridStep = Math.clamp(gridStep, 0.05, 1.0);
-        this.options = options.copy();
     }
 
     private static @NotNull NavOptions defaultOptions()
@@ -234,7 +231,7 @@ public class BoundingBoxPathfinder extends AbstractPathfinder
         World world = start.getWorld();
         if(world == null || end.getWorld() == null || !world.equals(end.getWorld()))
         {
-            report(PathingResult.DIFFERENT_WORLDS, 0);
+            reportDifferentWorlds();
             return null;
         }
 
@@ -248,7 +245,7 @@ public class BoundingBoxPathfinder extends AbstractPathfinder
         }
         finally
         {
-            report(search.result(), search.iterations());
+            report(search);
         }
     }
 

@@ -46,7 +46,6 @@ public final class PathMotion
     public static final double SWIM_VERTICAL_SPEED = 0.12;
 
     private static final double WADE_FACTOR = 0.75;
-    private static final double STEP_UP = 0.55;
 
     private static final int SWIM_GRACE_TICKS = 6;
 
@@ -66,6 +65,7 @@ public final class PathMotion
     private double landX;
     private double landY;
     private double landZ;
+    private double arcStep;
 
     /**
      * Result of a special movement tick.
@@ -158,6 +158,26 @@ public final class PathMotion
     public @Nullable Step tick(@NotNull World world, double x, double y, double z, int index, @NotNull List<MoveType> moves, @NotNull List<Vector> points,
                                double speed)
     {
+        return tick(world, x, y, z, index, moves, points, speed, NavOptions.DEFAULT_STEP_HEIGHT);
+    }
+
+    /**
+     * Computes special movement with the supplied step height when leaving climbable terrain.
+     *
+     * @param world      the world
+     * @param x          current X
+     * @param y          current feet Y
+     * @param z          current Z
+     * @param index      index of the waypoint the NPC is heading to
+     * @param moves      the path's move types
+     * @param points     the path's points
+     * @param speed      walking speed in blocks per tick
+     * @param stepHeight highest ledge walked up without jumping, in blocks
+     * @return the step to apply, or null if normal walking physics should run
+     */
+    public @Nullable Step tick(@NotNull World world, double x, double y, double z, int index, @NotNull List<MoveType> moves, @NotNull List<Vector> points,
+                               double speed, double stepHeight)
+    {
         climbingNow = false;
 
         if(points.isEmpty() || moves.size() != points.size())
@@ -171,7 +191,7 @@ public final class PathMotion
         if(arcActive)
         {
             if(arcIndex == i)
-                return advanceArc(x, y, z, speed);
+                return advanceArc(x, y, z);
             reset();
         }
 
@@ -180,7 +200,7 @@ public final class PathMotion
         Vector target = points.get(i);
 
         if(type == MoveType.GAP_JUMP && i > 0 && capabilities.canGapJump() && startArc(i, points, x, y, z))
-            return advanceArc(x, y, z, speed);
+            return advanceArc(x, y, z);
 
         if(type == MoveType.FLY && capabilities.canFly())
             return flyStep(target, x, y, z, speed);
@@ -197,7 +217,7 @@ public final class PathMotion
         if(climbing && isClimbCell(world, bx, by, bz))
         {
             climbingNow = true;
-            return climbStep(type, target, x, y, z, speed);
+            return climbStep(type, target, x, y, z, speed, stepHeight);
         }
 
         int waterY = capabilities.movement() == MovementMode.AQUATIC ? (int) Math.floor(y + entityHeight * 0.5) : by;
@@ -296,9 +316,8 @@ public final class PathMotion
         Vector landing = points.get(index);
 
         double fromTakeoff = Math.hypot(x - takeoff.getX(), z - takeoff.getZ());
-        double toLanding = Math.hypot(landing.getX() - x, landing.getZ() - z);
         int ticks = arc.ticksTo(landing.getY() - y);
-        if(fromTakeoff > 0.6 || toLanding > 8.0 || ticks < 2)
+        if(fromTakeoff > 0.6 || ticks < 2)
             return false;
 
         arcActive = true;
@@ -311,31 +330,42 @@ public final class PathMotion
         landX = landing.getX();
         landY = landing.getY();
         landZ = landing.getZ();
+        arcStep = Math.hypot(landX - x, landZ - z) / ticks;
         return true;
     }
 
-    private @NotNull Step advanceArc(double x, double y, double z, double speed)
+    private @NotNull Step advanceArc(double x, double y, double z)
     {
+        arcTick++;
         double totalDist = Math.hypot(landX - startX, landZ - startZ);
         double f;
         boolean landed;
 
         if(totalDist < 1.0E-6)
         {
-            arcTick++;
-            landed = arcTick >= arcTicks;
             f = Math.min(1.0, (double) arcTick / arcTicks);
+            landed = arcTick >= arcTicks;
         }
         else
         {
             double currentDist = Math.hypot(x - startX, z - startZ);
-            double nextDist = Math.min(totalDist, currentDist + (speed * 1.2));
+            double nextDist = Math.min(totalDist, currentDist + arcStep);
             f = nextDist / totalDist;
-            landed = f >= 1.0 - 1.0E-6;
+            landed = f >= 1.0 - 1.0E-6 || arcTick >= arcTicks;
         }
 
-        double nx = startX + (landX - startX) * f;
-        double nz = startZ + (landZ - startZ) * f;
+        double nx;
+        double nz;
+        if(landed)
+        {
+            nx = landX;
+            nz = landZ;
+        }
+        else
+        {
+            nx = startX + (landX - startX) * f;
+            nz = startZ + (landZ - startZ) * f;
+        }
 
         int mappedTick = (int) Math.round(f * arcTicks);
         double ny = landed ? landY : startY + arc.heightOf(mappedTick);
@@ -346,7 +376,7 @@ public final class PathMotion
         return new Step(nx - x, ny - y, nz - z, landed);
     }
 
-    private @NotNull Step climbStep(@NotNull MoveType type, @NotNull Vector target, double x, double y, double z, double speed)
+    private @NotNull Step climbStep(@NotNull MoveType type, @NotNull Vector target, double x, double y, double z, double speed, double stepHeight)
     {
         double dx = target.getX() - x;
         double dy = target.getY() - y;
@@ -369,7 +399,7 @@ public final class PathMotion
             double hs;
             if(verticalMove)
                 hs = Math.min(horizontal, 0.08 * scale);
-            else if(dy <= STEP_UP)
+            else if(dy <= stepHeight)
                 hs = Math.min(horizontal, speed * 0.8);
             else
                 hs = 0;

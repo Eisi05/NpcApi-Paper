@@ -541,7 +541,7 @@ public class WalkToLocationGoal extends PathfindingGoal
 
         int index = activeTask.getIndex();
         int blocked = PathValidator.firstBlocked(world, currentPath.asLocations(), currentPath.getMoves(), index, PATH_CHECK_POINTS_AHEAD, PATH_CHECK_HORIZON,
-                entityHeight, entityWidth, npc.getNavCapabilities());
+                entityHeight, entityWidth, npc.getNavCapabilities(), currentPath.getStepHeight());
         if(blocked < 0)
             return;
 

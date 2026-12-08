@@ -3,6 +3,9 @@ package de.eisi05.npc.api.pathfinding.algorithm;
 import de.eisi05.npc.api.NpcApi;
 import de.eisi05.npc.api.pathfinding.PathResult;
 import de.eisi05.npc.api.pathfinding.PathingResult;
+import de.eisi05.npc.api.pathfinding.algorithm.internal.Node;
+import de.eisi05.npc.api.pathfinding.algorithm.internal.NodeHeap;
+import de.eisi05.npc.api.pathfinding.algorithm.internal.Pt;
 import de.eisi05.npc.api.pathfinding.environment.BlockProfile;
 import de.eisi05.npc.api.pathfinding.environment.NavSpace;
 import de.eisi05.npc.api.pathfinding.movement.JumpArc;
@@ -11,6 +14,7 @@ import de.eisi05.npc.api.pathfinding.movement.MovementMode;
 import de.eisi05.npc.api.pathfinding.movement.NavOptions;
 import de.eisi05.npc.api.pathfinding.util.PathVisualizer;
 import de.eisi05.npc.api.pathfinding.util.PathfindingUtils;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import org.bukkit.Location;
@@ -18,8 +22,8 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
@@ -35,7 +39,8 @@ import java.util.function.BooleanSupplier;
  *     <li><b>Gap jump</b>: ballistic jumps over gaps (see {@link JumpArc}) in every direction where walking does not work, validated tick by tick against
  *     the entity's bounding box.</li>
  * </ul>
- * Costs are environment aware (walls, ledges, hazards, water, doors, ...) and include a turn penalty. The open list is an indexed binary heap with decrease-key.
+ * Costs are environment aware (walls, ledges, hazards, water, doors, ...) and include a turn penalty. The open list is an indexed binary heap with
+ * decrease-key.
  * Every produced point is tagged with the {@link MoveType} used to reach it.
  * <p>
  * One instance per search; not thread-safe.
@@ -63,24 +68,29 @@ public final class GridSearch
     private final int maxIterations;
     private final JumpArc arc;
     private final @Nullable NavSpace crouchSpace;
-    private @Nullable BooleanSupplier cancelled;
-    private @Nullable PathVisualizer visualizer;
-    private final LongOpenHashSet shownBlocks = new LongOpenHashSet();
 
+    private final LongOpenHashSet shownBlocks = new LongOpenHashSet();
     private final Long2ObjectOpenHashMap<Node> nodes = new Long2ObjectOpenHashMap<>();
     private final NodeHeap heap = new NodeHeap();
 
-    private final LongOpenHashSet shown = new LongOpenHashSet();
+    private @Nullable BooleanSupplier cancelled;
+    private @Nullable PathVisualizer visualizer;
 
     private double originX;
+    private double originY;
     private double originZ;
     private double goalX;
-    private double goalZ;
     private double goalY;
-    private double originY;
+    private double goalZ;
     private int minWorldY;
+
     private PathingResult result = PathingResult.NO_PATH;
     private int iterationsUsed;
+    private @Nullable Location startLocation;
+
+    private double minH;
+    private double startProgress;
+    private double minProgress;
 
     GridSearch(@NotNull NavSpace space, double step, boolean theta, boolean allowDiagonal, int maxIterations)
     {
@@ -92,6 +102,42 @@ public final class GridSearch
         this.maxIterations = maxIterations;
         this.arc = JumpArc.forHeight(options.getArcHeight());
         this.crouchSpace = options.getCrouchRatio() > 0 ? space.withHeightRatio(options.getCrouchRatio()) : null;
+    }
+
+    /**
+     * Creates a new search that continues a {@link Snapshot}: same environment, grid, node and heap state, but with a fresh iteration budget of
+     * {@code additionalIterations} expansions on top of the ones the snapshot already used. Cancellation and visualizer are not carried over; set them on the
+     * returned instance before calling {@link #continueSearch}.
+     *
+     * @param snapshot             the state to continue from
+     * @param additionalIterations how many more node expansions this continuation may perform
+     * @return the resumed search
+     */
+    static @NotNull GridSearch resume(@NotNull Snapshot snapshot, int additionalIterations)
+    {
+        GridSearch g = new GridSearch(snapshot.space, snapshot.step, snapshot.theta, snapshot.allowDiagonal,
+                snapshot.iterationsUsed + Math.max(0, additionalIterations));
+        snapshot.restoreInto(g);
+        return g;
+    }
+
+    private static double sq(double v)
+    {
+        return v * v;
+    }
+
+    /**
+     * Movement class used by smoothing: 0 = ground walking, 1 = swimming, -1 = anything that must stay exactly as planned.
+     */
+    private static int smoothClass(@NotNull MoveType type)
+    {
+        return switch(type)
+        {
+            case WALK -> 0;
+            case SWIM -> 1;
+            case CROUCH -> 2;
+            default -> -1;
+        };
     }
 
     /**
@@ -170,7 +216,7 @@ public final class GridSearch
         originZ = exactGrid ? start.getZ() : Math.floor(start.getZ()) + 0.5;
 
         double startY = space.supportTop(originX, originZ, space.getSupportRadius(), start.getY() - options.getMaxFallDistance() - 0.5,
-                start.getY() + options.getMaxJumpHeight(), false, 0);
+                start.getY() + Math.max(options.getStepHeight(), options.getMaxJumpHeight()), false, 0);
         if(Double.isNaN(startY))
             startY = start.getY();
 
@@ -197,29 +243,38 @@ public final class GridSearch
         }
         goalY = resolvedGoal;
 
+        this.startLocation = start;
+
         Node startNode = newNode(0, 0, startY);
         startNode.g = 0;
         startNode.f = startNode.h * options.getHeuristicWeight();
         heap.push(startNode);
 
-        double minH = startNode.h;
-        double startProgress = Math.max(1.0E-6, progressDistance(startNode));
-        double minProgress = startProgress;
-        int iterations = 0;
+        minH = startNode.h;
+        startProgress = Math.max(1.0E-6, progressDistance(startNode));
+        minProgress = startProgress;
 
-        Node current;
-        while((current = heap.pop()) != null)
+        return groundLoop(start, listener);
+    }
+
+    /**
+     * The expansion loop of the ground search: pops the cheapest node until the goal is reached, the heap is exhausted or the iteration budget runs out. Shared
+     * by {@link #search} and {@link #continueSearch}.
+     */
+    private @Nullable PathResult groundLoop(@NotNull Location start, @Nullable BiConsumer<Double, Integer> listener)
+    {
+        while(heap.size > 0)
         {
-            if(iterations >= maxIterations)
+            if(iterationsUsed >= maxIterations)
             {
                 result = PathingResult.ITERATIONS_EXCEEDED;
-                iterationsUsed = iterations;
                 return null;
             }
-            iterations++;
-            iterationsUsed = iterations;
 
-            if(pollCancelled(iterations))
+            Node current = heap.pop();
+            iterationsUsed++;
+
+            if(pollCancelled(iterationsUsed))
                 return null;
 
             boolean front = current.h < minH;
@@ -232,7 +287,7 @@ public final class GridSearch
                 if(distance < minProgress)
                     minProgress = distance;
 
-                listener.accept(Math.clamp(1.0 - (minProgress / startProgress), 0.0, 1.0), iterations);
+                listener.accept(Math.clamp(1.0 - (minProgress / startProgress), 0.0, 1.0), iterationsUsed);
             }
 
             visualize(current, front);
@@ -264,6 +319,48 @@ public final class GridSearch
     int iterations()
     {
         return iterationsUsed;
+    }
+
+    /**
+     * Captures the current search state so it can be continued later through {@link #resume} (or
+     * {@link AbstractPathfinder#continueSearch(Snapshot, int, BiConsumer)}). Only available after the search stopped because it exceeded its iteration limit
+     * ({@link PathingResult#ITERATIONS_EXCEEDED}); returns null in every other case.
+     * <p>
+     * The snapshot shares the {@link NavSpace} with this search (including its block view and the memoized block profiles gathered so far); the node map, the
+     * open heap and the goal/progress bookkeeping are copied, while per-search visualisation bookkeeping is dropped.
+     *
+     * @return the snapshot, or null if the search did not stop on the iteration limit
+     */
+    @Nullable Snapshot snapshot()
+    {
+        if(result != PathingResult.ITERATIONS_EXCEEDED || startLocation == null)
+            return null;
+
+        Node[] heapCopy = new Node[heap.size];
+        System.arraycopy(heap.items, 0, heapCopy, 0, heap.size);
+
+        return new Snapshot(space, step, theta, allowDiagonal, iterationsUsed, maxIterations, startLocation.clone(),
+                originX, originY, originZ, goalX, goalY, goalZ, minWorldY,
+                minH, startProgress, minProgress, new Long2ObjectOpenHashMap<>(nodes), heapCopy, heap.size);
+    }
+
+    /**
+     * Resumes a search restored by {@link #resume}: keeps expanding nodes until the goal is reached, the heap is exhausted or the iteration budget runs out.
+     * Must only be called on an instance created by {@link #resume}.
+     *
+     * @param listener progress listener, same contract as {@link #search}
+     * @return the path if the continued search reaches the goal, null otherwise; see {@link #result()}
+     */
+    @Nullable PathResult continueSearch(@Nullable BiConsumer<Double, Integer> listener)
+    {
+        Location start = startLocation;
+        if(start == null)
+            return null;
+
+        if(options.getMode() != MovementMode.GROUND)
+            return airLoop(start, listener, options.getMode() == MovementMode.AQUATIC);
+
+        return groundLoop(start, listener);
     }
 
     private boolean isGoal(@NotNull Node n)
@@ -340,8 +437,8 @@ public final class GridSearch
         double nx = originX + nix * step;
         double nz = originZ + niz * step;
 
-        double top = cur.y + (crouched ? options.getStepHeight() : options.getMaxJumpHeight());
-        double low = cur.y - (crouched ? options.getStepHeight() : options.getMaxFallDistance());
+        double top = cur.y + (crouched ? options.getStepHeight() : Math.max(options.getStepHeight(), options.getMaxJumpHeight()));
+        double low = cur.y - (crouched ? options.getStepHeight() : Math.max(options.getStepHeight(), options.getMaxFallDistance()));
 
         for(int attempt = 0; attempt < 3; attempt++)
         {
@@ -507,10 +604,12 @@ public final class GridSearch
                 double tx = cur.x;
                 double tz = cur.z;
                 double maxTakeOff = (step < 1.0 - EPS) ? TAKEOFF_OFFSET : 0.6;
-                for(double d = maxTakeOff; d >= 0; d -= 0.1) {
+                for(double d = maxTakeOff; d >= 0; d -= 0.1)
+                {
                     double ptx = cur.x + ux * d;
                     double ptz = cur.z + uz * d;
-                    if(space.isGrounded(ptx, cur.y, ptz) && space.fits(ptx, cur.y, ptz, 0)) {
+                    if(space.isGrounded(ptx, cur.y, ptz) && space.fits(ptx, cur.y, ptz, 0))
+                    {
                         tx = ptx;
                         tz = ptz;
                         break;
@@ -521,13 +620,15 @@ public final class GridSearch
                 double landingX = lx;
                 double landingZ = lz;
                 double maxLandOffset = (step < 1.0 - EPS) ? 0.0 : 0.6;
-                for(double d = maxLandOffset; d >= 0; d -= 0.1) {
+                for(double d = maxLandOffset; d >= 0; d -= 0.1)
+                {
                     double plx = lx - ux * d;
                     double plz = lz - uz * d;
                     double lowest = upOnly ? cur.y + options.getStepHeight() + 0.05 : cur.y - options.getMaxFallDistance();
                     ly = space.supportTop(plx, plz, space.getSupportRadius(), lowest, cur.y + Math.min(arc.apex() - 0.05,
                             options.getMaxJumpHeight()), true, 0);
-                    if(!Double.isNaN(ly)) {
+                    if(!Double.isNaN(ly))
+                    {
                         landingX = plx;
                         landingZ = plz;
                         break;
@@ -556,11 +657,7 @@ public final class GridSearch
                     continue;
 
                 double dist = Math.hypot(landingX - tx, landingZ - tz);
-                double maxAllowedDist = Math.max(options.getMaxGapJumpDistance(), ticks * options.getGapJumpSpeed());
-                if(dist > maxAllowedDist)
-                    continue;
-
-                if(dist / ticks > options.getGapJumpSpeed())
+                if(dist > options.getMaxGapJumpDistance())
                     continue;
 
                 if(!space.arcClear(arc, tx, cur.y, tz, lx, ly, lz, ticks))
@@ -655,9 +752,9 @@ public final class GridSearch
 
     /**
      * Distance to the goal as used for the reported progress (2D and 3D search): the horizontal distance plus the vertical one multiplied with a weight that
-     * grows with the distance to the goal (see {@link #PROGRESS_WEIGHT_FAR}), and that is higher for climbing (the node is below the goal) than for
-     * dropping. The horizontal part is the octile approximation (the same as in the search heuristic), so there is no square root and no division: a few
-     * comparisons, additions and multiplications. Only evaluated when a listener is set.
+     * grows with the distance to the goal (see {@link #PROGRESS_WEIGHT_FAR}), and that is higher for climbing (the node is below the goal) than for dropping.
+     * The horizontal part is the octile approximation (the same as in the search heuristic), so there is no square root and no division: a few comparisons,
+     * additions and multiplications. Only evaluated when a listener is set.
      */
     private double progressDistance(@NotNull Node n)
     {
@@ -704,8 +801,9 @@ public final class GridSearch
     }
 
     /**
-     * A* (with Theta* shortcuts) in free 3D space for {@link MovementMode#FLYING} (any open space) and {@link MovementMode#AQUATIC} (only through water) entities. The grid is
-     * anchored at the exact start position, there is no ground, gravity or stepping; moves are validated by sweeping the entity box along the segment.
+     * A* (with Theta* shortcuts) in free 3D space for {@link MovementMode#FLYING} (any open space) and {@link MovementMode#AQUATIC} (only through water)
+     * entities. The grid is anchored at the exact start position, there is no ground, gravity or stepping; moves are validated by sweeping the entity box along
+     * the segment.
      */
     private @Nullable PathResult search3D(@NotNull Location start, @NotNull Location end, @Nullable BiConsumer<Double, Integer> listener)
             throws PathfindingUtils.PathfindingException
@@ -745,29 +843,37 @@ public final class GridSearch
             }
         }
 
+        this.startLocation = start;
+
         Node startNode = newNode3(0, 0, 0);
         startNode.g = 0;
         startNode.f = startNode.h * options.getHeuristicWeight();
         heap.push(startNode);
 
-        double minH = startNode.h;
-        double startProgress = Math.max(1.0E-6, progressDistance(startNode));
-        double minProgress = startProgress;
-        int iterations = 0;
+        minH = startNode.h;
+        startProgress = Math.max(1.0E-6, progressDistance(startNode));
+        minProgress = startProgress;
 
-        Node current;
-        while((current = heap.pop()) != null)
+        return airLoop(start, listener, aquatic);
+    }
+
+    /**
+     * The expansion loop of the free-space (flying / aquatic) search. Shared by {@link #search3D} and {@link #continueSearch}.
+     */
+    private @Nullable PathResult airLoop(@NotNull Location start, @Nullable BiConsumer<Double, Integer> listener, boolean aquatic)
+    {
+        while(heap.size > 0)
         {
-            if(iterations >= maxIterations)
+            if(iterationsUsed >= maxIterations)
             {
                 result = PathingResult.ITERATIONS_EXCEEDED;
-                iterationsUsed = iterations;
                 return null;
             }
-            iterations++;
-            iterationsUsed = iterations;
 
-            if(pollCancelled(iterations))
+            Node current = heap.pop();
+            iterationsUsed++;
+
+            if(pollCancelled(iterationsUsed))
                 return null;
 
             boolean front = current.h < minH;
@@ -780,7 +886,7 @@ public final class GridSearch
                 if(distance < minProgress)
                     minProgress = distance;
 
-                listener.accept(Math.clamp(1.0 - (minProgress / startProgress), 0.0, 1.0), iterations);
+                listener.accept(Math.clamp(1.0 - (minProgress / startProgress), 0.0, 1.0), iterationsUsed);
             }
 
             visualize(current, front);
@@ -796,11 +902,6 @@ public final class GridSearch
         }
 
         return null;
-    }
-
-    private static double sq(double v)
-    {
-        return v * v;
     }
 
     private void expand3(@NotNull Node cur, boolean aquatic)
@@ -987,29 +1088,6 @@ public final class GridSearch
         return new PathResult(points, moves);
     }
 
-    /**
-     * A path point under construction: position, how it is reached, and (for gap jumps) the take-off position.
-     */
-    private static final class Pt
-    {
-        double x;
-        double y;
-        double z;
-        final MoveType type;
-        final double takeX;
-        final double takeZ;
-
-        Pt(double x, double y, double z, MoveType type, double takeX, double takeZ)
-        {
-            this.x = x;
-            this.y = y;
-            this.z = z;
-            this.type = type;
-            this.takeX = takeX;
-            this.takeZ = takeZ;
-        }
-    }
-
     private @NotNull PathResult buildPath(@NotNull Node goalNode, @NotNull Location start)
     {
         List<Pt> pts = new ArrayList<>();
@@ -1040,12 +1118,12 @@ public final class GridSearch
     }
 
     /**
-     * A jump up onto a ledge needs forward travel: the NPC rises about a block while it moves forward, and it has to end up <b>on</b> the ledge, not hovering in
-     * front of its face. The cell-sized grid gets this for free (the landing is a full block ahead, in the middle of the next cell), but on a fine grid the
+     * A jump up onto a ledge needs forward travel: the NPC rises about a block while it moves forward, and it has to end up <b>on</b> the ledge, not hovering
+     * in front of its face. The cell-sized grid gets this for free (the landing is a full block ahead, in the middle of the next cell), but on a fine grid the
      * landing node can be a quarter block from the take-off and still short of the edge.
      * <p>
-     * Moves such a landing point forward so that it lies at least {@value #MIN_JUMP_TRAVEL} blocks from the take-off and {@value #LANDING_MARGIN} blocks
-     * inside the surface, and drops level points that this leaves behind it (never the goal).
+     * Moves such a landing point forward so that it lies at least {@value #MIN_JUMP_TRAVEL} blocks from the take-off and {@value #LANDING_MARGIN} blocks inside
+     * the surface, and drops level points that this leaves behind it (never the goal).
      */
     private @NotNull List<Pt> extendShortJumps(@NotNull List<Pt> p)
     {
@@ -1054,28 +1132,28 @@ public final class GridSearch
             Pt b = p.get(i);
             Pt a = p.get(i - 1);
 
-            if (b.type == MoveType.GAP_JUMP)
+            if(b.type == MoveType.GAP_JUMP)
             {
                 double startX = Double.isNaN(b.takeX) ? a.x : b.takeX;
                 double startZ = Double.isNaN(b.takeZ) ? a.z : b.takeZ;
                 double h = Math.hypot(b.x - startX, b.z - startZ);
 
-                if (h > 1.0E-6)
+                if(h > 1.0E-6)
                 {
                     double ux = (b.x - startX) / h;
                     double uz = (b.z - startZ) / h;
 
                     double bestPush = 0.0;
-                    for (double d = 0.1; d <= 0.5; d += 0.1)
+                    for(double d = 0.1; d <= 0.5; d += 0.1)
                     {
                         double nx = b.x + ux * d;
                         double nz = b.z + uz * d;
-                        if (space.fits(nx, b.y, nz, 0) && !Double.isNaN(space.supportTop(nx, nz, space.getSupportRadius(), b.y - 0.1, b.y + 0.1, true, 0)))
+                        if(space.fits(nx, b.y, nz, 0) && !Double.isNaN(space.supportTop(nx, nz, space.getSupportRadius(), b.y - 0.1, b.y + 0.1, true, 0)))
                             bestPush = d;
                         else
                             break;
                     }
-                    if (bestPush > 0)
+                    if(bestPush > 0)
                     {
                         b.x += ux * bestPush;
                         b.z += uz * bestPush;
@@ -1178,8 +1256,8 @@ public final class GridSearch
     }
 
     /**
-     * Replaces the cell-centre first/last node by the exact start/goal coordinates whenever the entity can actually move there. This is what makes the NPC
-     * end exactly where it was told to instead of at the middle of the block.
+     * Replaces the cell-centre first/last node by the exact start/goal coordinates whenever the entity can actually move there. This is what makes the NPC end
+     * exactly where it was told to instead of at the middle of the block.
      */
     private void snapEndpoints(@NotNull List<Pt> pts, @NotNull Location start)
     {
@@ -1221,22 +1299,8 @@ public final class GridSearch
     }
 
     /**
-     * Movement class used by smoothing: 0 = ground walking, 1 = swimming, -1 = anything that must stay exactly as planned.
-     */
-    private static int smoothClass(@NotNull MoveType type)
-    {
-        return switch(type)
-        {
-            case WALK -> 0;
-            case SWIM -> 1;
-            case CROUCH -> 2;
-            default -> -1;
-        };
-    }
-
-    /**
-     * Greedy string pulling: from every anchor jump to the furthest node that is still reachable by a clean straight walk (or swim) at the same level.
-     * Jumps, falls, climbs and gap jumps are never merged away.
+     * Greedy string pulling: from every anchor jump to the furthest node that is still reachable by a clean straight walk (or swim) at the same level. Jumps,
+     * falls, climbs and gap jumps are never merged away.
      */
     private @NotNull List<Pt> smooth(@NotNull List<Pt> p)
     {
@@ -1384,126 +1448,134 @@ public final class GridSearch
         return out;
     }
 
-    private static final class Node
-    {
-        final int ix;
-        final int iz;
-        int iy;
-        double dirY;
-        final double x;
-        final double y;
-        final double z;
-        float g = Float.MAX_VALUE;
-        float h;
-        float f;
-        float local;
-        double dirX;
-        double dirZ;
-        double takeX = Double.NaN;
-        double takeZ = Double.NaN;
-        MoveType type = MoveType.WALK;
-        boolean water;
-        boolean deep;
-        boolean climb;
-        boolean closed;
-        int heapIndex = -1;
-        Node parent;
-
-        Node(int ix, int iz, double x, double y, double z)
-        {
-            this.ix = ix;
-            this.iz = iz;
-            this.x = x;
-            this.y = y;
-            this.z = z;
-        }
-    }
-
     /**
-     * Binary min-heap on {@code f} (ties broken towards the node closer to the goal) with O(log n) decrease-key.
+     * Captured state of a {@link GridSearch} that stopped because it exceeded its iteration limit. Pass it to
+     * {@link AbstractPathfinder#continueSearch(Snapshot, int, BiConsumer)} to resume the search with a new iteration budget instead of starting over.
+     * <p>
+     * The snapshot is self-contained: it carries the {@link NavSpace} (block view and memoized block profiles), the grid configuration, every explored node
+     * with its parent chain, the open heap and the goal/progress bookkeeping. Per-search visualisation bookkeeping is not kept, so a continued search may
+     * report already visited blocks to the visualizer again.
      */
-    private static final class NodeHeap
+    public static final class Snapshot
     {
-        private Node[] items = new Node[256];
-        private int size;
+        private final NavSpace space;
+        private final double step;
+        private final boolean theta;
+        private final boolean allowDiagonal;
+        private final int iterationsUsed;
+        private final int maxIterations;
+        private final Location start;
+        private final double originX;
+        private final double originY;
+        private final double originZ;
+        private final double goalX;
+        private final double goalY;
+        private final double goalZ;
+        private final int minWorldY;
+        private final double minH;
+        private final double startProgress;
+        private final double minProgress;
+        private final Long2ObjectOpenHashMap<Node> nodes;
+        private final Node[] heapItems;
+        private final int heapSize;
 
-        void push(@NotNull Node n)
+        private Snapshot(@NotNull NavSpace space, double step, boolean theta, boolean allowDiagonal, int iterationsUsed, int maxIterations,
+                         @NotNull Location start, double originX, double originY, double originZ, double goalX, double goalY, double goalZ, int minWorldY,
+                         double minH, double startProgress, double minProgress, @NotNull Long2ObjectOpenHashMap<Node> nodes, @NotNull Node[] heapItems,
+                         int heapSize)
         {
-            if(size == items.length)
-                items = Arrays.copyOf(items, size * 2);
-            items[size] = n;
-            n.heapIndex = size;
-            siftUp(size++);
+            this.space = space;
+            this.step = step;
+            this.theta = theta;
+            this.allowDiagonal = allowDiagonal;
+            this.iterationsUsed = iterationsUsed;
+            this.maxIterations = maxIterations;
+            this.start = start;
+            this.originX = originX;
+            this.originY = originY;
+            this.originZ = originZ;
+            this.goalX = goalX;
+            this.goalY = goalY;
+            this.goalZ = goalZ;
+            this.minWorldY = minWorldY;
+            this.minH = minH;
+            this.startProgress = startProgress;
+            this.minProgress = minProgress;
+            this.nodes = nodes;
+            this.heapItems = heapItems;
+            this.heapSize = heapSize;
         }
 
-        void pushOrUpdate(@NotNull Node n)
+        /**
+         * @return how many node expansions the original search already performed
+         */
+        public int getIterationsUsed()
         {
-            if(n.heapIndex < 0)
-                push(n);
-            else
-                siftUp(n.heapIndex);
+            return iterationsUsed;
         }
 
-        @Nullable Node pop()
+        /**
+         * @return the iteration limit the original search ran into
+         */
+        public int getMaxIterations()
         {
-            if(size == 0)
-                return null;
+            return maxIterations;
+        }
 
-            Node top = items[0];
-            Node last = items[--size];
-            items[size] = null;
-            top.heapIndex = -1;
+        /**
+         * Restores this snapshot into a fresh {@link GridSearch} created by {@link #resume}: copies the goal/progress bookkeeping and deep-copies the nodes
+         * (parent references and heap entries are remapped to the copies) so the snapshot stays reusable.
+         */
+        private void restoreInto(@NotNull GridSearch g)
+        {
+            g.startLocation = start;
+            g.originX = originX;
+            g.originY = originY;
+            g.originZ = originZ;
+            g.goalX = goalX;
+            g.goalY = goalY;
+            g.goalZ = goalZ;
+            g.minWorldY = minWorldY;
+            g.minH = minH;
+            g.startProgress = startProgress;
+            g.minProgress = minProgress;
+            g.iterationsUsed = iterationsUsed;
 
-            if(size > 0)
+            IdentityHashMap<Node, Node> remap = new IdentityHashMap<>(nodes.size());
+            for(Long2ObjectMap.Entry<Node> e : nodes.long2ObjectEntrySet())
             {
-                items[0] = last;
-                last.heapIndex = 0;
-                siftDown(0);
+                Node old = e.getValue();
+                Node n = new Node(old.ix, old.iz, old.x, old.y, old.z);
+                n.iy = old.iy;
+                n.dirY = old.dirY;
+                n.g = old.g;
+                n.h = old.h;
+                n.f = old.f;
+                n.local = old.local;
+                n.dirX = old.dirX;
+                n.dirZ = old.dirZ;
+                n.takeX = old.takeX;
+                n.takeZ = old.takeZ;
+                n.type = old.type;
+                n.water = old.water;
+                n.deep = old.deep;
+                n.climb = old.climb;
+                n.closed = old.closed;
+                n.heapIndex = old.heapIndex;
+                g.nodes.put(e.getLongKey(), n);
+                remap.put(old, n);
             }
-            return top;
-        }
-
-        private boolean less(@NotNull Node a, @NotNull Node b)
-        {
-            return a.f < b.f || (a.f == b.f && a.h < b.h);
-        }
-
-        private void siftUp(int i)
-        {
-            Node n = items[i];
-            while(i > 0)
+            for(Long2ObjectMap.Entry<Node> e : nodes.long2ObjectEntrySet())
             {
-                int parent = (i - 1) >>> 1;
-                Node p = items[parent];
-                if(!less(n, p))
-                    break;
-                items[i] = p;
-                p.heapIndex = i;
-                i = parent;
+                Node parent = e.getValue().parent;
+                g.nodes.get(e.getLongKey()).parent = parent == null ? null : remap.get(parent);
             }
-            items[i] = n;
-            n.heapIndex = i;
-        }
 
-        private void siftDown(int i)
-        {
-            Node n = items[i];
-            int half = size >>> 1;
-            while(i < half)
-            {
-                int child = 2 * i + 1;
-                Node c = items[child];
-                int right = child + 1;
-                if(right < size && less(items[right], c))
-                    c = items[child = right];
-                if(!less(c, n))
-                    break;
-                items[i] = c;
-                c.heapIndex = i;
-                i = child;
-            }
-            items[i] = n;
-            n.heapIndex = i;
+            Node[] heapCopy = new Node[Math.max(256, heapSize * 2)];
+            for(int i = 0; i < heapSize; i++)
+                heapCopy[i] = remap.get(heapItems[i]);
+            g.heap.items = heapCopy;
+            g.heap.size = heapSize;
         }
     }
 }

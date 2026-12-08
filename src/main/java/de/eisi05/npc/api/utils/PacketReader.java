@@ -3,6 +3,7 @@ package de.eisi05.npc.api.utils;
 import de.eisi05.npc.api.NpcApi;
 import de.eisi05.npc.api.enums.ClickActionType;
 import de.eisi05.npc.api.events.NpcInteractEvent;
+import de.eisi05.npc.api.listeners.BedrockConnectionListener;
 import de.eisi05.npc.api.manager.NpcManager;
 import de.eisi05.npc.api.manager.TeamManager;
 import de.eisi05.npc.api.objects.NPC;
@@ -94,6 +95,9 @@ public class PacketReader
             @Override
             public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise) throws Exception
             {
+                if(NpcApi.config.debug() && BedrockConnectionListener.isBedrockPlayer(player))
+                    trace(player, msg);
+
                 if(msg instanceof ClientboundSetPlayerTeamPacket teamPacket && checkTeamPacket(player, teamPacket))
                     return;
 
@@ -116,20 +120,24 @@ public class PacketReader
                         SchedulerProvider.get().runSyncAtLocation(player.getWorld().getSpawnLocation(), () ->
                         {
                             long amount = NpcManager.unloadMonsterNpcs(player.getWorld());
-                            Component message =
-                                    Component.text("Unloaded " + amount + " NPCs because the difficulty changed to peaceful!").color(NamedTextColor.RED);
-                            Bukkit.getOnlinePlayers().stream().filter(player1 -> player1.isOp() || player1.hasPermission("npc.admin"))
-                                    .forEach(player1 -> player1.sendMessage(message));
+                            if(amount <= 0)
+                                return;
+
+                            if(!player.isOp() &&! player.hasPermission("npc.admin"))
+                                return;
+
+                            player.sendMessage(Component.text("Unloaded " + amount + " NPC(s) because the difficulty changed to peaceful!")
+                                    .color(NamedTextColor.RED));
                         });
-
-                        return;
                     }
-
-                    NpcManager.loadMonsterNpcs((location, runnable) ->
+                    else
                     {
-                        if(location.getWorld().equals(player.getWorld()))
-                            SchedulerProvider.get().runLaterAtLocation(location, runnable, 1L);
-                    });
+                        NpcManager.loadMonsterNpcs((location, runnable) ->
+                        {
+                            if(location.getWorld().equals(player.getWorld()))
+                                SchedulerProvider.get().runLaterAtLocation(location, runnable, 1L);
+                        });
+                    }
                 }
 
                 super.write(ctx, msg, promise);
@@ -259,5 +267,21 @@ public class PacketReader
     public static void injectAll()
     {
         Var.safeForEachOnlinePlayer(PacketReader::inject);
+    }
+
+    private static final Set<String> TRACE = Set.of("ClientboundRespawnPacket", "ClientboundLoginPacket",
+            "ClientboundPlayerInfoRemovePacket", "ClientboundRemoveEntitiesPacket", "ClientboundPlayerPositionPacket",
+            "ClientboundGameEventPacket", "ClientboundStartConfigurationPacket");
+
+    private static void trace(Player player, Object msg)
+    {
+        if(msg instanceof ClientboundBundlePacket bundle)
+        {
+            bundle.subPackets().forEach(sub -> trace(player, sub));
+            return;
+        }
+
+        if(TRACE.contains(msg.getClass().getSimpleName()))
+            NpcApi.plugin.getLogger().info("[trace " + player.getName() + "] " + msg.getClass().getSimpleName());
     }
 }

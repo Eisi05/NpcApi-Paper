@@ -25,7 +25,6 @@ import de.eisi05.npc.api.wrapper.packets.SetEntityDataPacket;
 import de.eisi05.npc.api.wrapper.packets.SetPlayerTeamPacket;
 import de.eisi05.npc.api.wrapper.packets.TeleportEntityPacket;
 import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.format.NamedTextColor;
 import net.kyori.adventure.text.serializer.json.JSONComponentSerializer;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import net.minecraft.network.Connection;
@@ -58,7 +57,6 @@ import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Monster;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Pose;
-import org.bukkit.scoreboard.Team;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -110,7 +108,7 @@ public class NPC extends NpcHolder
      */
     public NPC(@NotNull Location location)
     {
-        this(location, UUID.randomUUID());
+        this(location, generateUUID());
     }
 
     /**
@@ -121,7 +119,7 @@ public class NPC extends NpcHolder
      */
     public NPC(@NotNull Location location, @NotNull NpcName name)
     {
-        this(location, UUID.randomUUID(), name);
+        this(location, generateUUID(), name);
     }
 
     /**
@@ -203,7 +201,7 @@ public class NPC extends NpcHolder
     private NPC(@NotNull Location location, @NotNull NpcName name, @NotNull Map<UUID, Map<NpcOption<?, ?>, Object>> options,
                 @Nullable NpcClickAction clickEvent)
     {
-        this(location, UUID.randomUUID(), name);
+        this(location, generateUUID(), name);
         this.options.putAll(options);
         this.clickEvent = clickEvent;
     }
@@ -226,6 +224,20 @@ public class NPC extends NpcHolder
         });
 
         return new NPC(newLocation, name.copy(), newOptions, clickEvent == null ? null : clickEvent.copy());
+    }
+
+    /**
+     * Generates a new unique UUID for the NPC.
+     *
+     * @return a new unique UUID.
+     */
+    private static @NotNull UUID generateUUID()
+    {
+        UUID current = UUID.randomUUID();
+        Path currentPath = NpcApi.plugin.getDataFolder().toPath().resolve("NPC");
+        while(Files.exists(currentPath.resolve(current + ".npc.json")) || Files.exists(currentPath.resolve(current + ".json")))
+            current = UUID.randomUUID();
+        return current;
     }
 
     /**
@@ -777,12 +789,6 @@ public class NPC extends NpcHolder
             return;
 
         ServerPlayer wrappedServerPlayer = ((CraftPlayer) player).getHandle();
-        Team team = player.getScoreboard().getEntryTeam(player.getName());
-
-        wrappedServerPlayer.listName = team == null ? wrappedServerPlayer.getName() : CraftChatMessage.fromJSON(
-                JSONComponentSerializer.json().serialize(team.prefix().append(player.name().color(team.hasColor() ? team.color() : NamedTextColor.WHITE))
-                        .append(team.suffix())));
-
         List<Packet<?>> packets = new ArrayList<>();
 
         Arrays.stream(NpcOption.values()).filter(NpcOption::loadBefore)
@@ -1704,6 +1710,24 @@ public class NPC extends NpcHolder
         return nameTag;
     }
 
+    @Override
+    public boolean equals(Object o)
+    {
+        if(this == o)
+            return true;
+        if(!(o instanceof NPC npc))
+            return false;
+
+        UUID uuid = getUUID();
+        return uuid != null && uuid.equals(npc.getUUID());
+    }
+
+    @Override
+    public int hashCode()
+    {
+        return Objects.hashCode(getUUID());
+    }
+
     /**
      * A serializable representation of an NPC that can be stored and later restored. This class handles the conversion between in-memory {@link NPC} objects
      * and their persistent storage format.
@@ -1803,12 +1827,14 @@ public class NPC extends NpcHolder
 
             NPC npc = new NPC(new Location(world1, x, y, z, yaw, pitch), id, name).setClickEvent(clickEvent == null ? clickEvent : clickEvent.initialize());
 
+            npc.suppressAutoUpdate = true;
             if(newOptions != null)
                 newOptions.forEach((s, stringSerializableHashMap) ->
                         stringSerializableHashMap.forEach((s1, serializable) ->
                         NpcOption.getOption(s1)
                                 .ifPresent(npcOption -> npc.setOption((NpcOption<T, S>) npcOption, (T) npcOption.deserialize(Var.unsafeCast(serializable)),
                                         UUID.fromString(s)))));
+            npc.suppressAutoUpdate = false;
 
             npc.createdAt = createdAt == null ? Instant.now() : createdAt;
             return Either.left(npc);

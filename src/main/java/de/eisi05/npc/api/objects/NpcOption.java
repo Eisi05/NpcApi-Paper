@@ -8,6 +8,7 @@ import de.eisi05.npc.api.NpcApi;
 import de.eisi05.npc.api.ai.Goal;
 import de.eisi05.npc.api.enums.NpcVisibility;
 import de.eisi05.npc.api.enums.SkinParts;
+import de.eisi05.npc.api.listeners.BedrockConnectionListener;
 import de.eisi05.npc.api.manager.NpcCombatManager;
 import de.eisi05.npc.api.manager.NpcManager;
 import de.eisi05.npc.api.manager.NpcVisibilityManager;
@@ -143,16 +144,20 @@ public class NpcOption<T, S extends Serializable>
             {
                 if(!show || !npc.name.isStatic())
                 {
+                    boolean bedrock = BedrockConnectionListener.isBedrockPlayer(player);
+                    long firstRemoval = bedrock ? 50L : 1L;
+                    long secondRemoval = bedrock ? 200L : 50L;
+                    
                     SchedulerProvider.get().runLaterForEntity(player, () ->
                     {
                         if(npc.getUUID() != null)
                             ((CraftPlayer) player).getHandle().connection.send(new ClientboundPlayerInfoRemovePacket(List.of(npc.getUUID())));
-                    }, 1);
+                    }, firstRemoval);
                     SchedulerProvider.get().runLaterForEntity(player, () ->
                     {
                         if(npc.getUUID() != null)
                             ((CraftPlayer) player).getHandle().connection.send(new ClientboundPlayerInfoRemovePacket(List.of(npc.getUUID())));
-                    }, 50);
+                    }, secondRemoval);
                 }
                 return new ClientboundPlayerInfoUpdatePacket(ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER, (ServerPlayer) npc.getServerPlayer());
             }).loadBefore(true);

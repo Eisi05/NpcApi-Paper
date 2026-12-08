@@ -46,7 +46,7 @@ This method requires [NpcPlugin-Paper](https://modrinth.com/plugin/npc-plugin?lo
 <dependency>
     <groupId>com.github.Eisi05</groupId>
     <artifactId>NpcApi-Paper</artifactId>
-    <version>3.6.4</version>
+    <version>3.7.0</version>
     <scope>provided</scope>
 </dependency>
 ```
@@ -62,7 +62,7 @@ dependencyResolutionManagement {
 }
 
 dependencies {
-    compileOnly 'com.github.Eisi05:NpcApi-Paper:3.6.4'
+    compileOnly 'com.github.Eisi05:NpcApi-Paper:3.7.0'
 }
 ```
 
@@ -101,7 +101,7 @@ Add the repository and dependency to your `pom.xml`:
    	<dependency>
 	    <groupId>com.github.Eisi05</groupId>
 	    <artifactId>NpcApi-Paper</artifactId>
-	    <version>3.6.4</version>
+	    <version>3.7.0</version>
 	</dependency>
 </dependencies>
 ```
@@ -118,7 +118,7 @@ dependencyResolutionManagement {
 }
 
 dependencies {
-    implementation 'com.github.Eisi05:NpcApi-Paper:3.6.4'
+    implementation 'com.github.Eisi05:NpcApi-Paper:3.7.0'
 }
 ```
 
@@ -225,6 +225,25 @@ PathfindingUtils.findPathAsync(waypoints, 50_000, true, (progress) -> {
     // use the path
 });
 ```
+
+#### Step Height
+
+Set the highest ledge an NPC can walk up without jumping through `NavOptions.stepHeight(...)`. The default is `0.55` blocks.
+The calculated `Path` carries this value into `npc.walkTo(...)` and live path validation, including after reversing or saving the path.
+
+```java
+import de.eisi05.npc.api.pathfinding.algorithm.AbstractPathfinder.PathfinderFactory;
+import de.eisi05.npc.api.pathfinding.movement.NavOptions;
+
+NavOptions options = NavOptions.natural().stepHeight(1.0);
+Path path = npc.findPath(PathfindingUtils.builder(waypoints)
+    .factory(PathfinderFactory.boundingBox(0.25, options)));
+npc.walkTo(path, 0.25, true, result -> { });
+```
+
+For manually constructed paths, pass the step height to `new Path(nodes, waypoints, moves, stepHeight)`
+(use `null` for unknown move types). `path.getStepHeight()` returns the value. Existing constructors and older saved paths use `0.55`.
+Values must be finite; negative values are clamped to zero.
 
 #### Navigation Capabilities
 

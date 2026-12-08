@@ -46,11 +46,32 @@ public final class PathValidator
     public static int firstBlocked(@NotNull World world, @NotNull List<Location> points, @NotNull List<MoveType> moves, int fromIndex, int count,
                                    double horizon, double entityHeight, double entityWidth, @Nullable NavCapabilities capabilities)
     {
+        return firstBlocked(world, points, moves, fromIndex, count, horizon, entityHeight, entityWidth, capabilities, NavOptions.DEFAULT_STEP_HEIGHT);
+    }
+
+    /**
+     * Finds the first blocked point using the step height with which the path was calculated.
+     *
+     * @param world        the world the path is in
+     * @param points       the path points
+     * @param moves        how each point is reached
+     * @param fromIndex    the first index to check
+     * @param count        how many points ahead to check
+     * @param horizon      maximum path distance to check
+     * @param entityHeight height of the entity
+     * @param entityWidth  width of the entity
+     * @param capabilities what the entity can do, or null for the defaults
+     * @param stepHeight   the path's step height in blocks
+     * @return the index of the first blocked point, or -1 if the checked part is still clear
+     */
+    public static int firstBlocked(@NotNull World world, @NotNull List<Location> points, @NotNull List<MoveType> moves, int fromIndex, int count,
+                                   double horizon, double entityHeight, double entityWidth, @Nullable NavCapabilities capabilities, double stepHeight)
+    {
         if(points.size() < 2 || count <= 0)
             return -1;
 
         NavCapabilities caps = capabilities == null ? NavCapabilities.DEFAULT : capabilities;
-        NavSpace space = new NavSpace(new LiveBlockView(world), entityHeight, entityWidth, caps.restrict(NavOptions.defaults()));
+        NavSpace space = new NavSpace(new LiveBlockView(world), entityHeight, entityWidth, caps.restrict(NavOptions.defaults().stepHeight(stepHeight)));
         JumpArc arc = caps.jumpArc();
         NavSpace crouchSpace = space.withHeightRatio(caps.canCrouch() ? caps.crouchRatio() : 1.0);
         boolean aquatic = caps.movement() == MovementMode.AQUATIC;

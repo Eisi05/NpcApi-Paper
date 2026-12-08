@@ -1,0 +1,47 @@
+name: Notify Discord on New Pull Request
+
+on:
+  pull_request_target:
+    types: [opened]
+
+jobs:
+  notify_pr:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Send Discord embed
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+
+            let body = pr.body || "No description provided.";
+            if (body.length > 1024) body = body.substring(0, 1021) + "...";
+
+            const payload = {
+              embeds: [{
+                title: `🔀 New Pull Request #${pr.number}: ${pr.title}`,
+                url: pr.html_url,
+                description: body,
+                color: 4176208,
+                fields: [
+                  { name: "State", value: pr.draft ? "Draft" : "Open", inline: true },
+                  { name: "Branch", value: `\`${pr.head.ref}\` → \`${pr.base.ref}\``, inline: true }
+                ],
+                author: {
+                  name: pr.user.login,
+                  url: pr.user.html_url,
+                  icon_url: pr.user.avatar_url
+                },
+                footer: { text: `GitHub → ${context.repo.owner}/${context.repo.repo}` },
+                timestamp: pr.created_at
+              }]
+            };
+
+            await fetch(process.env.DISCORD_WEBHOOK, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload)
+            });
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
