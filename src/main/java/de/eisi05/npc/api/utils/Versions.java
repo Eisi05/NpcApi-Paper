@@ -65,7 +65,11 @@ public enum Versions
     /**
      * Minecraft 26.3 version.
      */
-    V26_3("v26_3");
+    V26_3("v26_3"),
+    /**
+     * Minecraft 26.4 version.
+     */
+    V26_4("v26_4");
 
     /**
      * Caches the determined current server version to avoid repeated lookups.
@@ -111,6 +115,7 @@ public enum Versions
             case String s when s.startsWith("26.1") -> V26_1;
             case String s when s.startsWith("26.2") -> V26_2;
             case String s when s.startsWith("26.3") -> V26_3;
+            case String s when s.startsWith("26.4") -> V26_4;
             default -> Versions.NONE;
         };
     }
