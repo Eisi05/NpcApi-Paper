@@ -362,5 +362,5 @@ NPC npc = NpcManager.fromUUID(npcUuid);
 ## Requirements
 
 - Java 21+
-- Paper 1.21 - 26.3
+- Paper 1.21 - 26.4
 - Minecraft server with NPC support
