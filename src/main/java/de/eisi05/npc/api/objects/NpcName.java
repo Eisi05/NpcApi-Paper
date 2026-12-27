@@ -64,6 +64,7 @@ public class NpcName implements Serializable
 
     private String nameComponentSerialized;
     private String nameFunctionKey;
+    private @Nullable String rawName;
     private transient SerializableFunction<Player, String> nameFunctionSerialized;
     private transient Component nameComponent;
     private transient SerializableFunction<Player, Component> nameFunction;
@@ -74,12 +75,14 @@ public class NpcName implements Serializable
      * Creates a static NPC name.
      *
      * @param nameComponent the fixed name component
+     * @param rawName       the original unparsed input string, if available
      */
-    private NpcName(@NotNull Component nameComponent)
+    private NpcName(@NotNull Component nameComponent, @Nullable String rawName)
     {
         this.nameComponent = nameComponent;
         this.nameComponentSerialized = JSONComponentSerializer.json().serialize(nameComponent);
         this.nameFunctionKey = null;
+        this.rawName = rawName;
     }
 
     /**
@@ -87,12 +90,14 @@ public class NpcName implements Serializable
      *
      * @param nameFunctionKey the registry key used to resolve the dynamic function at runtime
      * @param fallback        the static fallback name component used if the key is missing or generation fails
+     * @param rawName         the original unparsed input string, if available
      */
-    private NpcName(@NotNull String nameFunctionKey, @NotNull Component fallback)
+    private NpcName(@NotNull String nameFunctionKey, @NotNull Component fallback, @Nullable String rawName)
     {
         this.nameComponent = fallback;
         this.nameComponentSerialized = JSONComponentSerializer.json().serialize(fallback);
         this.nameFunctionKey = nameFunctionKey;
+        this.rawName = rawName;
     }
 
     /**
@@ -103,7 +108,19 @@ public class NpcName implements Serializable
      */
     public static @NotNull NpcName of(@NotNull Component name)
     {
-        return new NpcName(name);
+        return new NpcName(name, null);
+    }
+
+    /**
+     * Creates a new {@link NpcName} with a static name and its original unparsed string.
+     *
+     * @param name    the fixed name component
+     * @param rawName the original unparsed input string, if available
+     * @return a new NpcName instance
+     */
+    public static @NotNull NpcName of(@NotNull Component name, @Nullable String rawName)
+    {
+        return new NpcName(name, rawName);
     }
 
     /**
@@ -115,7 +132,20 @@ public class NpcName implements Serializable
      */
     public static @NotNull NpcName of(@NotNull String functionKey, @NotNull Component fallback)
     {
-        return new NpcName(functionKey, fallback);
+        return new NpcName(functionKey, fallback, null);
+    }
+
+    /**
+     * Creates a new {@link NpcName} with a dynamic function key, a fallback name, and its original unparsed string.
+     *
+     * @param functionKey the registry key used to look up the function at runtime
+     * @param fallback    the static fallback name component
+     * @param rawName     the original unparsed input string, if available
+     * @return a new dynamic NpcName instance
+     */
+    public static @NotNull NpcName of(@NotNull String functionKey, @NotNull Component fallback, @Nullable String rawName)
+    {
+        return new NpcName(functionKey, fallback, rawName);
     }
 
     /**
@@ -143,12 +173,15 @@ public class NpcName implements Serializable
         {
             this.nameComponent = Component.text("Legacy NPC");
             this.nameFunctionKey = null;
+            this.rawName = null;
             return;
         }
 
         this.nameComponentSerialized = (String) fields.get("nameComponentSerialized", null);
         this.nameComponent = this.nameComponentSerialized != null ? JSONComponentSerializer.json().deserialize(this.nameComponentSerialized) :
                 Component.empty();
+        this.rawName = fields.getObjectStreamClass().getField("rawName") != null
+                ? (String) fields.get("rawName", null) : null;
         this.displayOptions = (NameDisplayOptions) fields.get("displayOptions", new NameDisplayOptions());
 
         boolean isModernFormat = fields.getObjectStreamClass().getField("nameFunctionKey") != null;
@@ -175,6 +208,16 @@ public class NpcName implements Serializable
             this.nameFunctionKey = NpcRegistry.KEY_PLACEHOLDER_API;
         else
             this.nameFunctionKey = null;
+    }
+
+    /**
+     * Gets the original raw input string used to create this NPC name, if available.
+     *
+     * @return the raw input string, or null if not stored
+     */
+    public @Nullable String getRawName()
+    {
+        return rawName;
     }
 
     /**
@@ -233,8 +276,8 @@ public class NpcName implements Serializable
         {
             try
             {
-                String component = LegacyComponentSerializer.legacySection().serialize(nameComponent);
-                return runtimeFunc.apply(player, component);
+                String input = rawName != null ? rawName : LegacyComponentSerializer.legacySection().serialize(nameComponent);
+                return runtimeFunc.apply(player, input);
             }
             catch(Exception e)
             {
@@ -251,7 +294,9 @@ public class NpcName implements Serializable
      */
     public @NotNull NpcName copy()
     {
-        NpcName copied = isStatic() ? new NpcName(nameComponent) : new NpcName(nameFunctionKey, nameComponent);
+        NpcName copied = isStatic()
+                ? new NpcName(nameComponent, rawName)
+                : new NpcName(nameFunctionKey, nameComponent, rawName);
         copied.displayOptions = this.displayOptions.copy();
         return copied;
     }
@@ -276,7 +321,6 @@ public class NpcName implements Serializable
             {
                 try
                 {
-
                     String rawComponentJson = JSONComponentSerializer.json().serialize(src.getName());
                     if(rawComponentJson != null && !rawComponentJson.isEmpty())
                         obj.add("component", JsonParser.parseString(rawComponentJson));
@@ -289,6 +333,9 @@ public class NpcName implements Serializable
 
             if(src.nameFunctionKey != null)
                 obj.addProperty("nameFunctionKey", src.nameFunctionKey);
+
+            if(src.rawName != null)
+                obj.addProperty("rawName", src.rawName);
 
             if(src.getDisplayOptions() != null)
                 obj.add("displayOptions", context.serialize(src.getDisplayOptions(), NameDisplayOptions.class));
@@ -354,6 +401,9 @@ public class NpcName implements Serializable
             }
             else
                 npcName = NpcName.of(component);
+
+            if(obj.has("rawName") && !obj.get("rawName").isJsonNull())
+                npcName.rawName = obj.get("rawName").getAsString();
 
             if(obj.has("displayOptions"))
             {
